@@ -6,6 +6,10 @@ enum value or operation; a field becoming required; a type or validation keyword
 `else`, `dependentRequired` or `dependentSchemas` added or changed) needs a major bump (minor while `0.x`), an entry
 here and an ADR with `Affects: contract:<id>`. `cargo xtask contracts --base <rev>` enforces it.
 
+## C4 0.4.2
+- Transcribed again at the qb release pin pasekahq/quota-balancer@541e0e6 (qb 0.7.0). The types and
+  descriptions are the same; only the commit named changes. C4G 1.5.0 is the same bytes.
+
 ## C2 0.14.0
 - `CardStatus` (`hive_list`, `hive_show`) and `HiveInspectOutput` gain the optional `working`, whether a head of the
   card runs now, and `owner_question`, the question the card asks the owner (additive, ADR-0140 section 11): two

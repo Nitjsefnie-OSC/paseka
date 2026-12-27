@@ -3,7 +3,7 @@
 Status: accepted
 Date: 2026-11-23
 Affects: crates/hive, hive-py, xtask, .github/workflows/ci.yml, dep:py:cronsim, dep:py:pytest
-Amended by: ADR-0173 (the amendments of 2026-12-07 in section 1's table and section 5: the store's migration scripts are gone, and only keys no template since v0.1.0-alpha.9 holds are refused; its amendment of 2026-12-07 on downgrades: no release rollback, the store stays additive for the upgrade); ADR-0197 (sections 1.4, 3.2 and 3.5: `mutmut` in the test lock, which may also hold PSF-2.0)
+Amended by: ADR-0173 (the amendments of 2026-12-07 in section 1's table and section 5: the store's migration scripts are gone, and only keys no template since v0.1.0-alpha.9 holds are refused; its amendment of 2026-12-07 on downgrades: no release rollback, the store stays additive for the upgrade); ADR-0197 (sections 1.4, 3.2 and 3.5: `mutmut` in the test lock, which may also hold PSF-2.0); the amendment of 2026-12-27 below (the ladder names model families, a run records the model that answered)
 
 ## Context
 
@@ -202,3 +202,26 @@ the previous release's hive on the live data after a newer release touched it.
 ## Consequences
 
 - The repository holds one Python tree besides `ci/`, bounded to the hive and to P6.
+
+## Amendment 2026-12-27: the ladder names model families, a run records the model that answered
+
+A ladder with versioned ids went stale with every new model, and a card showed the id of the config
+while the gateway ran another version.
+
+- A ladder head may name a family: `family = "opus"`, or the same as `model = "opus"`. Claude has
+  `opus`, `sonnet` and `haiku`, codex `astra`, `sol`, `terra` and `luna`; another `family` is a config
+  error. Any other `model` goes to the CLI as it is.
+- The hive never turns a family into a version. qb's gateway does (qb's ADR 0003), which knows what the
+  login serves, tries a new version first and goes back when it fails. Without the gateway the Claude CLI
+  takes the name as its alias and the codex CLI refuses it, so such a codex head names an id. A resolver of the hive's own, from the codex CLI's `models_cache.json`, was
+  considered and left out: it would be a second rule for the same choice, without the trial.
+- `runs.answered_model` (additive) holds the model that answered last: the `model` of the API answer in a
+  Claude head's `assistant` messages, which qb 0.7.0 fills with the version that ran. The codex
+  app-server's events carry nothing of the answer; there it is the versioned id the server names at the
+  start of its thread or in `model/rerouted`. It is written while the head runs, and each change is an
+  event `run_model`. One-shot heads print the same stream (`--output-format stream-json`).
+- Readers get `model` as the answered one and, before there is one, the family of the configured model,
+  never its version; `configured_model` has the ladder's name (`inspect.VERSION` 4).
+- One notice per change: the watchdog's condition `model_changed` (ADR-0101). An answer of another family,
+  while the gateway runs a neighbouring step, is no change. With several logins on different versions the
+  notices may alternate, at most one per 6 hours and family.
