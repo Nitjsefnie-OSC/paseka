@@ -2,39 +2,17 @@
 ADR-0180).
 
 ``python3 -m ci.release_metrics --repo OWNER/NAME --tag TAG --commit SHA --evals DIR --work DIR
-[--dry-run]``, with the token in ``GH_TOKEN``. Workflow ``release.yml`` (job ``metrics``) runs it
-after ``publish``:
+[--dry-run]``, with the token in ``GH_TOKEN``; job ``metrics`` of ``release.yml`` runs it after
+``publish``. ``DIR`` of ``--evals`` is the paseka-evals checkout at ``ci/paseka-evals.pin``; its
+runner gets no token. docs/dev/release.md ("Provenance and the eval metrics") says which release,
+reports and records are taken. Writes:
 
-- the previous release is the newest release before ``TAG`` in semver order, only stable ones for
-  a stable ``TAG``; its asset ``paseka-evals-release-metrics.json`` is ``--previous`` when it has
-  one;
-- profile ``fast`` is the artifact ``evals-fast`` of the newest successful ``ci.yml`` run, and
-  profile ``long`` the artifact ``evals-long`` of the newest successful ``assurance.yml`` run,
-  whose head is ``SHA`` or an ancestor of it: ``ci.yml`` runs on a push only to ``main``, so a tag
-  on a ``release/*`` commit takes ``fast`` from the run of its release pull request or of the
-  ``main`` commit it was cut from; a profile without its artifact is carried by the runner, and so
-  is one whose newest run is of an ancestor and no newer than the entry of the previous release's
-  file: that run is not this release's own, and the table names it ``last run DATE``. A run of an
-  ancestor that is taken is named under the table with its date and commit;
-- ``DIR/paseka-evals table`` writes the release metrics file and the Markdown table; the file is
-  uploaded as the asset and the table appended to the notes, replacing the table of an earlier
-  attempt;
-- the metric records of the snapshot evals (ADR-0180 section 5 item 4): the file ``records.jsonl``
-  of the newest live artifact ``metrics-evals-snapshot`` and of ``metrics-night-replay``, of any
-  workflow run whose head is ``SHA`` or an ancestor of it, joined into the asset
-  ``paseka-metrics.jsonl`` (one ``paseka-metric`` version 1 or 1.x record per line; a record whose
-  ``subject.commit`` is null gets the run's head). No such artifact means no record of that job;
-  with no record at all the asset is not uploaded. A line that is no such record fails;
-- the records of runs outside CI join the same asset: the files ``results/metrics/*.jsonl`` of
-  ``DIR``, one per run, that the paseka-evals commit pinned by the previous release does not have,
-  and the new lines of those it has otherwise. The previous release is here the newest one, by the
-  rule above, with a metrics file: the job of a later one without it failed, and its records go out
-  now. So a record goes out when the pin moves past it, though it measured an earlier release, and
-  once more with the next stable release after a pre-release; the files the pin held before this
-  rule (up to 2026-12-18) are in no asset. A record whose ``subject.commit`` is not ``SHA`` or an
-  ancestor of it, or is null, is left out, with one line that counts them.
+- the asset ``paseka-evals-release-metrics.json`` and the table in the notes, which replaces the
+  table of an earlier attempt;
+- the asset ``paseka-metrics.jsonl``, one ``paseka-metric`` version 1.x record per line, when there
+  is a record.
 
-``--dry-run`` reads and downloads as above, then prints the notes instead of writing anything.
+``--dry-run`` reads and downloads the same, then prints the notes instead of writing anything.
 Exit 1 with an ``::error`` naming the failed step; the release and its notes stay as they were.
 """
 
@@ -47,13 +25,12 @@ import json
 import os
 import subprocess
 import sys
-import urllib.error
 import urllib.parse
-import urllib.request
 import zipfile
 from contextlib import contextmanager
 from pathlib import Path
 
+from ci.github_api import API, ApiError, Rest, annotate
 from ci.release_cycle import parse, sort_key
 
 ASSET = "paseka-evals-release-metrics.json"
@@ -70,13 +47,7 @@ REPORT = "report.json"
 # Everything from the marker on is this driver's section, so a rerun replaces it.
 MARKER = "<!-- paseka-evals release metrics -->"
 HEADING = "## Eval metrics"
-API = "https://api.github.com"
-
-
-class ApiError(Exception):
-    def __init__(self, message: str, status: int | None = None):
-        super().__init__(message)
-        self.status = status
+TITLE = "release metrics"
 
 
 class Failed(Exception):
@@ -93,61 +64,26 @@ def _step(name: str):
         raise Failed(name, str(e)) from e
 
 
-class GitHub:
+class GitHub(Rest):
     """The REST calls of the driver, the one seam its tests replace."""
 
     def __init__(self, repo: str, token: str | None, api: str = API):
-        self.repo = repo
-        self.token = token
-        self.api = api.rstrip("/")
-
-    def _send(self, method: str, url: str, data: bytes | None = None,
-              headers: dict[str, str] | None = None) -> tuple[bytes, str | None]:
-        if not url.startswith("https://"):
-            url = f"{self.api}/repos/{self.repo}/{url}"
-        req = urllib.request.Request(url, data=data, method=method)
-        req.add_header("Accept", "application/vnd.github+json")
-        req.add_header("X-GitHub-Api-Version", "2022-11-28")
-        req.add_header("User-Agent", "paseka-release-metrics")
-        for key, value in (headers or {}).items():
-            req.add_header(key, value)
-        if self.token:
-            # Unredirected: downloads redirect to signed storage URLs, which refuse a second
-            # credential.
-            req.add_unredirected_header("Authorization", f"Bearer {self.token}")
-        try:
-            with urllib.request.urlopen(req, timeout=120) as resp:
-                return resp.read(), resp.headers.get("Link")
-        except urllib.error.HTTPError as e:
-            detail = e.read().decode("utf-8", "replace")[:300]
-            raise ApiError(f"{method} {url}: HTTP {e.code} {detail}", e.code) from e
-        except urllib.error.URLError as e:
-            raise ApiError(f"{method} {url}: {e.reason}") from e
-
-    def _pages(self, path: str, key: str | None) -> list[dict]:
-        sep = "&" if "?" in path else "?"
-        url, items = f"{path}{sep}per_page=100", []
-        while url:
-            body, link = self._send("GET", url)
-            page = json.loads(body)
-            items += page if key is None else page[key]
-            url = _next_link(link)
-        return items
+        super().__init__(repo, token, "paseka-release-metrics", api)
 
     def releases(self) -> list[dict]:
-        return self._pages("releases", None)
+        return self.pages("releases", None)
 
     def runs(self, workflow: str, query: dict[str, str]) -> list[dict]:
-        return self._pages(f"actions/workflows/{workflow}/runs?{urllib.parse.urlencode(query)}",
-                           "workflow_runs")
+        return self.pages(f"actions/workflows/{workflow}/runs?{urllib.parse.urlencode(query)}",
+                          "workflow_runs")
 
     def artifacts(self, name: str) -> list[dict]:
-        return self._pages(f"actions/artifacts?{urllib.parse.urlencode({'name': name})}",
-                           "artifacts")
+        return self.pages(f"actions/artifacts?{urllib.parse.urlencode({'name': name})}",
+                          "artifacts")
 
     def is_ancestor(self, ancestor: str, commit: str) -> bool:
         try:
-            body, _ = self._send("GET", f"compare/{ancestor}...{commit}?per_page=1")
+            body, _ = self.send("GET", f"compare/{ancestor}...{commit}?per_page=1")
         except ApiError as e:
             if e.status == 404:  # a commit the repository does not have
                 return False
@@ -158,7 +94,7 @@ class GitHub:
         """The text of the file ``path`` of ``repo`` at ``ref``; None when it has none there."""
         url = f"{self.api}/repos/{repo}/contents/{path}?{urllib.parse.urlencode({'ref': ref})}"
         try:
-            body, _ = self._send("GET", url, headers={"Accept": "application/vnd.github.raw+json"})
+            body, _ = self.send("GET", url, headers={"Accept": "application/vnd.github.raw+json"})
         except ApiError as e:
             if e.status == 404:
                 return None
@@ -170,7 +106,7 @@ class GitHub:
         none when it has no such directory there."""
         url = f"{self.api}/repos/{repo}/contents/{path}?{urllib.parse.urlencode({'ref': ref})}"
         try:
-            body, _ = self._send("GET", url)
+            body, _ = self.send("GET", url)
         except ApiError as e:
             if e.status == 404:
                 return {}
@@ -178,34 +114,26 @@ class GitHub:
         return {f["name"]: f["sha"] for f in json.loads(body) if f["type"] == "file"}
 
     def download_asset(self, asset: dict, dest: Path) -> None:
-        body, _ = self._send("GET", f"releases/assets/{asset['id']}",
-                             headers={"Accept": "application/octet-stream"})
+        body, _ = self.send("GET", f"releases/assets/{asset['id']}",
+                            headers={"Accept": "application/octet-stream"})
         dest.write_bytes(body)
 
     def download_artifact(self, artifact: dict, dest: Path) -> None:
-        body, _ = self._send("GET", f"actions/artifacts/{artifact['id']}/zip")
+        body, _ = self.send("GET", f"actions/artifacts/{artifact['id']}/zip")
         with zipfile.ZipFile(io.BytesIO(body)) as zf:
             zf.extractall(dest)
 
     def upload_asset(self, release: dict, path: Path) -> None:
         for asset in release["assets"]:
             if asset["name"] == path.name:
-                self._send("DELETE", f"releases/assets/{asset['id']}")
+                self.send("DELETE", f"releases/assets/{asset['id']}")
         url = release["upload_url"].split("{", 1)[0]
-        self._send("POST", f"{url}?{urllib.parse.urlencode({'name': path.name})}",
-                   data=path.read_bytes(), headers={"Content-Type": "application/octet-stream"})
+        self.send("POST", f"{url}?{urllib.parse.urlencode({'name': path.name})}",
+                  data=path.read_bytes(), headers={"Content-Type": "application/octet-stream"})
 
     def edit_notes(self, release: dict, body: str) -> None:
-        self._send("PATCH", f"releases/{release['id']}", data=json.dumps({"body": body}).encode(),
-                   headers={"Content-Type": "application/json"})
-
-
-def _next_link(link: str | None) -> str | None:
-    for part in (link or "").split(","):
-        url, _, rel = part.partition(";")
-        if rel.strip() == 'rel="next"':
-            return url.strip().strip("<>")
-    return None
+        self.send("PATCH", f"releases/{release['id']}", data=json.dumps({"body": body}).encode(),
+                  headers={"Content-Type": "application/json"})
 
 
 def previous_release(releases: list[dict], tag: str) -> dict | None:
@@ -363,6 +291,12 @@ def table_argv(evals: Path, tag: str, reports: list[Path], previous: Path | None
     return argv + ["--out-metrics", str(out_metrics), "--out-md", str(out_md)]
 
 
+def runner_env() -> dict[str, str]:
+    """The environment of the paseka-evals runner: this one without the token, which may write the
+    repository's contents."""
+    return {k: v for k, v in os.environ.items() if k not in ("GH_TOKEN", "GITHUB_TOKEN")}
+
+
 def compose_notes(old: str | None, table: str) -> str:
     """The notes with the table appended after the marker; an earlier table is replaced."""
     kept = (old or "").split(MARKER, 1)[0].rstrip()
@@ -440,7 +374,8 @@ def run(gh, tag: str, commit: str, evals: Path, work: Path, dry_run: bool) -> No
     out_metrics, out_md = work / ASSET, work / "release-table.md"
     argv = table_argv(evals, tag, reports, previous, out_metrics, out_md)
     with _step("table"):
-        done = subprocess.run(argv, capture_output=True, text=True, check=False)
+        done = subprocess.run(argv, env=runner_env(), capture_output=True, text=True,
+                              check=False)
         sys.stdout.write(done.stdout)
         if done.returncode != 0:
             raise Failed("table", f"paseka-evals table exited {done.returncode}: "
@@ -462,10 +397,6 @@ def run(gh, tag: str, commit: str, evals: Path, work: Path, dry_run: bool) -> No
           f"{len(records)} records in {RECORDS_ASSET if records else 'no asset'}")
 
 
-def _escape(text: str) -> str:
-    return text.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
-
-
 def main(argv: list[str], gh=None) -> int:
     parser = argparse.ArgumentParser(prog="release_metrics.py")
     parser.add_argument("--repo", required=True)
@@ -478,13 +409,13 @@ def main(argv: list[str], gh=None) -> int:
     if gh is None:
         token = os.environ.get("GH_TOKEN")
         if not token and not args.dry_run:
-            print("::error title=release metrics::GH_TOKEN is not set")
+            annotate("error", TITLE, "GH_TOKEN is not set")
             return 1
         gh = GitHub(args.repo, token, os.environ.get("GITHUB_API_URL", API))
     try:
         run(gh, args.tag, args.commit, args.evals, args.work, args.dry_run)
     except Failed as e:
-        print(f"::error title=release metrics {e.step}::{_escape(str(e))}")
+        annotate("error", f"{TITLE} {e.step}", str(e))
         return 1
     return 0
 

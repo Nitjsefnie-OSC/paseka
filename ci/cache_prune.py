@@ -18,61 +18,18 @@ exits 1 when a request fails (a cache already gone at its deletion is no failure
 from __future__ import annotations
 
 import argparse
-import json
 import os
 import re
 import sys
-import urllib.error
-import urllib.request
 from datetime import datetime
+from pathlib import Path
 
-API = os.environ.get("GITHUB_API_URL", "https://api.github.com")
+# `python3 -I` leaves the script's own directory out of the path.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from github_api import API, ApiError, Rest, annotate  # noqa: E402
+
+TITLE = "cache prune"
 PULL_REF = re.compile(r"refs/pull/([0-9]+)/merge")
-NEXT_LINK = re.compile(r'<([^>]+)>;\s*rel="next"')
-
-
-class ApiError(RuntimeError):
-    def __init__(self, message: str, status: int = 0) -> None:
-        super().__init__(message)
-        self.status = status
-
-
-def request(method: str, url: str, token: str) -> tuple[bytes, str]:
-    """The body and the `Link` header of one API request; `ApiError` on any failure."""
-    req = urllib.request.Request(url, method=method, headers={
-        "Accept": "application/vnd.github+json",
-        "Authorization": f"Bearer {token}",
-        "User-Agent": "paseka-cache-prune",
-        "X-GitHub-Api-Version": "2022-11-28",
-    })
-    try:
-        with urllib.request.urlopen(req, timeout=30) as resp:
-            return resp.read(), resp.headers.get("Link", "")
-    except urllib.error.HTTPError as exc:
-        try:
-            message = json.loads(exc.read()).get("message", "")
-        except (ValueError, AttributeError, OSError):
-            message = ""
-        raise ApiError(f"{method} {url}: HTTP {exc.code} {message}".rstrip(), exc.code) from exc
-    except (urllib.error.URLError, OSError) as exc:
-        raise ApiError(f"{method} {url}: {exc}") from exc
-
-
-def paginate(path: str, field: str | None, token: str) -> list[dict]:
-    """Every item of a listing, following its `next` links; `field` names the item array of an
-    object page, None a page that is the array itself."""
-    items: list[dict] = []
-    url: str | None = f"{API}{path}{'&' if '?' in path else '?'}per_page=100"
-    while url:
-        body, link = request("GET", url, token)
-        try:
-            page = json.loads(body)
-            items.extend(page[field] if field else page)
-        except (ValueError, KeyError, TypeError) as exc:
-            raise ApiError(f"GET {url}: unexpected answer") from exc
-        found = NEXT_LINK.search(link)
-        url = found.group(1) if found else None
-    return items
 
 
 def created(cache: dict) -> tuple[datetime, int]:
@@ -116,23 +73,23 @@ def main() -> int:
     args = parser.parse_args()
     token = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN") or ""
     if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", args.repo) or not token:
-        print("::error title=cache prune::needs --repo OWNER/NAME (or GITHUB_REPOSITORY) "
-              "and a token in GH_TOKEN or GITHUB_TOKEN")
+        annotate("error", TITLE, "needs --repo OWNER/NAME (or GITHUB_REPOSITORY) "
+                                 "and a token in GH_TOKEN or GITHUB_TOKEN")
         return 2
-    repo = args.repo
+    gh = Rest(args.repo, token, "paseka-cache-prune", os.environ.get("GITHUB_API_URL", API),
+              timeout=30)
 
     try:
-        listed = paginate(f"/repos/{repo}/actions/caches?sort=created_at", "actions_caches", token)
+        listed = gh.pages("actions/caches?sort=created_at", "actions_caches")
         # A cache created during the listing shifts its pages: one listed twice is one cache.
         caches = list({cache["id"]: cache for cache in listed}.values())
         open_pulls: set[int] = set()
         if any(pull_number(cache["ref"]) is not None for cache in caches):
             open_pulls = {pull["number"] for pull in
-                          paginate(f"/repos/{repo}/pulls?state=open", None, token)}
-        branches = {branch["name"] for branch in
-                    paginate(f"/repos/{repo}/branches", None, token)}
+                          gh.pages("pulls?state=open", None)}
+        branches = {branch["name"] for branch in gh.pages("branches", None)}
     except ApiError as exc:
-        print(f"::error title=cache prune::{exc}")
+        annotate("error", TITLE, str(exc))
         return 1
 
     doomed = plan(caches, open_pulls, branches)
@@ -145,10 +102,10 @@ def main() -> int:
                 f"created {cache['created_at']}  ({reason})")
         if not args.dry_run:
             try:
-                request("DELETE", f"{API}/repos/{repo}/actions/caches/{cache['id']}", token)
+                gh.send("DELETE", f"actions/caches/{cache['id']}")
             except ApiError as exc:
                 if exc.status != 404:  # 404: evicted or deleted since the listing
-                    print(f"::error title=cache prune::{exc}")
+                    annotate("error", TITLE, str(exc))
                     failed += 1
                     continue
         freed += cache["size_in_bytes"]
@@ -162,7 +119,7 @@ def main() -> int:
     print(summary)
     if os.environ.get("GITHUB_STEP_SUMMARY"):
         with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as out:
-            out.write(f"### Cache prune of {repo}\n\n{summary}\n\n")
+            out.write(f"### Cache prune of {args.repo}\n\n{summary}\n\n")
             if lines:
                 out.write("```\n" + "\n".join(lines) + "\n```\n")
     return 1 if failed else 0
