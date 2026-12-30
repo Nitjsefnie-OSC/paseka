@@ -70,3 +70,15 @@ garden (a plugin's `rights.garden` names only the fact kinds it may propose).
 - `paseka-plugins` connects to the garden's socket, under the runtime directory its unit may
   already write; an install without a garden (`garden.socket` unset) answers no such entry, and
   the dashboard keeps the empty row.
+
+## Amendment of 2026-12-30: a moved event leaves its old day
+
+Issue #1286. When the night's judge finds that one fact supersedes another, the garden keeps the
+earlier one, current, for the time outside the later one (ADR-0096). Of a fair moved from the 20th
+to the 27th that left a current fact on the 20th, and the calendar listed both days. `dated` now
+leaves out such a part when the fact that superseded it names a day ahead of it itself, by the rule
+of section 1: the event has moved. A later fact that only tells what happened takes no day away.
+Nothing is stored for it: the part's id and its time of record say what it was cut from, so events
+moved before this change leave their old day too. An undo of the judge's change lists the old day
+again. An event moved to an earlier day keeps both: the judge's hints are the facts that hold on the
+new day (ADR-0096 section 1), and the old one does not yet.
