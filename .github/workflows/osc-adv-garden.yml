@@ -1,0 +1,44 @@
+name: OSC garden tests
+on:
+  workflow_dispatch:
+    inputs:
+      target_ref:
+        description: '40-character commit SHA'
+        required: true
+        type: string
+      args:
+        description: 'cargo test arguments'
+        required: true
+        type: string
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: '0'
+jobs:
+  garden:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        ref: ${{ inputs.target_ref }}
+        persist-credentials: false
+    - name: Provenance
+      run: |
+        printf 'checked-out SHA: %s\n' "$(git rev-parse HEAD)"
+    - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31
+      with:
+        toolchain: stable
+        components: rustfmt
+    - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+      with:
+        save-if: ${{ github.ref == 'refs/heads/main' }}
+    - name: Format
+      if: always()
+      run: cargo fmt --all --check
+    - name: Tests
+      if: always()
+      env:
+        ARGS: ${{ inputs.args }}
+      run: cargo test --locked --no-fail-fast $ARGS
