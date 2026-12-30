@@ -355,7 +355,7 @@ struct Seed {
 
 /// Why the trial write of [`Edge::linked`] is rolled back.
 enum Trial {
-    /// The duplicate is a proof of the fact it repeats.
+    /// The two have one visibility: no link.
     Proof,
     /// The store or the edge failed.
     Failed(EdgeError),
@@ -721,16 +721,17 @@ impl<'a> Edge<'a> {
         if let Some(reason) = self.preflight(candidate, entity.as_ref(), span, now) {
             return self.reject(reason, now);
         }
+        if candidate.attribute.is_none()
+            && let Some(outcome) =
+                self.linked_words(entity.as_ref(), candidate, span, &verdict, now)?
+        {
+            return Ok(outcome);
+        }
         let low = candidate
             .confidence
             .is_some_and(|c| c < self.config.min_confidence);
         match verdict {
             Verdict::Duplicate(fact) => {
-                if candidate.attribute.is_none()
-                    && let Some(outcome) = self.linked(entity, candidate, span, &fact, now)?
-                {
-                    return Ok(outcome);
-                }
                 let id = self.record("duplicate", None, None, None, now)?;
                 self.repeat(row_id(&id), &fact, candidate, Some(said), now)?;
                 Ok(Outcome::Duplicate { proposal: id, fact })
@@ -783,10 +784,44 @@ impl<'a> Edge<'a> {
         Ok(false)
     }
 
-    /// Writes `c`, a duplicate of the current fact `of` without an attribute, as a fact of its
+    /// Writes `c`, without an attribute, linked to a current fact in the same words that differs in
+    /// visibility ([`Edge::linked`]): the one it repeats, or one that names another day, which it
+    /// would else be weighed against as an update. `None` when there is none.
+    fn linked_words(
+        &mut self,
+        entity: Option<&Entity>,
+        c: &c7::ProposeRequest,
+        span: Span,
+        verdict: &Verdict,
+        now: UnixTime,
+    ) -> Result<Option<Outcome>, EdgeError> {
+        let told = c.observed_at.map_or(now, secs);
+        let mut same = Vec::new();
+        match verdict {
+            Verdict::Duplicate(f) => same.push(f.clone()),
+            Verdict::Accept(restated) | Verdict::Conflict(_, restated) => {
+                for f in restated {
+                    if f.valid_from <= span.from
+                        && f.valid_to == span.to
+                        && crate::judge::other_day(self.store, span.from, told, f)?
+                    {
+                        same.push(f.id.clone());
+                    }
+                }
+            }
+        }
+        for of in &same {
+            if let Some(outcome) = self.linked(entity.cloned(), c, span, of, now)? {
+                return Ok(Some(outcome));
+            }
+        }
+        Ok(None)
+    }
+
+    /// Writes `c`, in the words of the current fact `of` and without an attribute, as a fact of its
     /// own with its own sources, linked to `of`, when the two differ in visibility
     /// ([`Store::same_visibility`], ADR-0181 section 6); otherwise, or when the store refuses
-    /// the write, writes nothing and answers `None`, and `c` is a proof of `of`.
+    /// the write, writes nothing and answers `None`.
     fn linked(
         &mut self,
         entity: Option<Entity>,
@@ -1563,8 +1598,8 @@ impl<'a> Edge<'a> {
     }
 
     /// The first of `same` that a new fact in the same words repeats, when that one holds from `from`
-    /// and was told at `told`. An event told again for another day is no repetition: its day would
-    /// be lost.
+    /// and was told at `told`. An event told again for another day is no repetition, since its day
+    /// would be lost, unless what an earlier supersede kept of the first begins on that day.
     fn repeated<'f>(
         &self,
         same: impl Iterator<Item = &'f Fact>,
@@ -1572,7 +1607,7 @@ impl<'a> Edge<'a> {
         told: UnixTime,
     ) -> Result<Option<&'f Fact>, StoreError> {
         for f in same {
-            if !crate::judge::other_day(self.store, from, told, f)? {
+            if f.valid_from == from || !crate::judge::other_day(self.store, from, told, f)? {
                 return Ok(Some(f));
             }
         }

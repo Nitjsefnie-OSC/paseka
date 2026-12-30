@@ -54,7 +54,7 @@ and correct on their own initiative, and an agent may offer it, but no routine m
   one of another visibility (ADR-0181 section 6) and a fact written by the owner's `resolve` are
   never queued, so they are in the garden at once.
 - **A restated text is not judged twice.** A version that restates current versions of the same
-  text with another end or pin is queued only when one of those still waits: a judged fact stays
+  text with another end, day or pin is queued only when one of those still waits: a judged fact stays
   in the garden through its new version, and a waiting one goes on waiting through its own.
 - **The day record stands in for its fact.** A seedbed record whose evidence is not a history item
   (`store::HISTORY_REF_PREFIX`) stays findable as the record it was, `unprocessed`, while a fact

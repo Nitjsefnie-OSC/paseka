@@ -418,7 +418,7 @@ Read the root `AGENTS.md` first. Rules specific to this crate:
   the others. The worker and the request path read time only through `worker::Clock`
   (ADR-0047 section 6).
 - A fact the edge accepts without `attribute` and `secret_ref` waits in `reconcile_queue`
-  (ADR-0096), unless it only restates a judged text with another end or pin, and is in the
+  (ADR-0096), unless it only restates a judged text with another end, day or pin, and is in the
   garden for no reader until it leaves the queue. `store::rows::JUDGED` is the one predicate:
   every query that answers a reader adds it beside `HOLDS` (lexical and stored vectors, the
   matrix's rows, `visible_facts`, `dated`, `people`, `person`, `summary`, the pins), and nothing else does, since

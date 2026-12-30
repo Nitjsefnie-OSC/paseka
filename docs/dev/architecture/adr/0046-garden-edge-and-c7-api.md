@@ -74,12 +74,12 @@ bare `propose`.
      version of any source (the store clips it the same way) and for one with an end of its own
      from a source below `owner`; the owner's own end stands, and a later version it passes is a
      rival.
-   - `duplicate`: a version the garden believes now has the same normalised text
-     (case-folded, whitespace collapsed, trailing punctuation dropped), starts no later and
-     ends at the same time, unless the candidate names a day that is still ahead when it is told and
-     that version another one (an event that moved or happens again, ADR-0096 section 2). Its `source_ref`, the kind of its source and its mark `takes_back`
-     stay on the proposal row, and it raises the fact's proof count and its statements
-     (section 5).
+   - `duplicate`: a version the garden believes now has the same normalised text (case-folded,
+     whitespace collapsed, trailing punctuation dropped), starts no later and ends at the same
+     time, unless the candidate names a day that is still ahead when it is told and that version
+     another one (an event that moved or happens again, ADR-0096 section 2). Its `source_ref`,
+     the kind of its source and its mark `takes_back` stay on the proposal row, and it raises
+     the fact's proof count and its statements (section 5).
    - reconciliation: the rivals are the versions believed now whose valid interval overlaps
      the candidate's and that set the same `attribute` (the versions the store closes) or
      say the same text (a new interval for the same statement is an update). The candidate

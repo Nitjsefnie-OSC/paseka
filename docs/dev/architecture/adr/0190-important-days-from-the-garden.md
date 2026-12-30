@@ -74,7 +74,7 @@ garden (a plugin's `rights.garden` names only the fact kinds it may propose).
 ## Amendment of 2026-12-30: a moved event leaves its old day
 
 Issue #1286. When one fact supersedes another, by the night's judge (ADR-0096) or at intake because
-both have the same text with another end, the garden keeps the earlier one, current, for the time outside the later
+both have the same text with another end or another day, the garden keeps the earlier one, current, for the time outside the later
 one. Of a fair moved from the 20th to the 27th that left a current fact on the 20th, and the
 calendar listed both days. `dated` now leaves out such a part when the fact that superseded it names
 a day ahead of it itself, by the rule of section 1: the event has moved. The part stays when
