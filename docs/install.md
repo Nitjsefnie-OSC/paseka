@@ -590,4 +590,6 @@ gives a head `sudo`.
 `paseka-hive tick` and `daemon`, so `paseka-hive.service`, refuse to start with one line naming the cause
 when the kernel has no Landlock or does not enable it. Landlock needs Linux 5.13 or later with `landlock`
 among the security modules of `/sys/kernel/security/lsm`, as on Ubuntu 24.04. Enable it, or set
-`enabled = false` to run every head without isolation.
+`enabled = false` to run every head without isolation. Before Linux 5.19 Landlock also refuses to rename or
+hard-link a file into another directory ("Invalid cross-device link"), so `cargo` and a `git push` to a
+repository on the same host fail in an isolated head there.

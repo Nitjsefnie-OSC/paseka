@@ -104,8 +104,9 @@ owner turn, not the turn of an inbox event, `api.event_turn`) is the one externa
 While `[head_isolation] enabled` is true (the default), every head of a card that is not `privileged` starts through
 the exec shim `hive/isolate.py`: `Dispatcher.head_isolation` puts the workspaces root and the card's directory into
 the job's `isolation`, and the runner runs `python3 -I isolate.py --root ROOT --own DIR --workdir CWD -- ARGV`. The
-shim sets no_new_privs, restricts itself with a Landlock ruleset that handles only `LANDLOCK_ACCESS_FS_READ_DIR`
-and execs the head. Listing is granted beneath each directory present at start at every level from `/` down to the
+shim sets no_new_privs, restricts itself with a Landlock ruleset that handles `LANDLOCK_ACCESS_FS_READ_DIR` (from
+ABI 2 on also `LANDLOCK_ACCESS_FS_REFER`, granted beneath `/`, without which Landlock refuses to rename or link a file
+into another directory) and execs the head. Listing is granted beneath each directory present at start at every level from `/` down to the
 root, except the root and its ancestors, and beneath the card's directory and the head's cwd; reading and writing
 files stay unrestricted. A failed setup exits 126 before the head runs. Both launchers and both vendors go through
 it, a script never does, and the head's prompt ends with `heads.NO_ROOT_NOTE`. With isolation on, `hive.py tick`
