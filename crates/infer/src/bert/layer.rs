@@ -92,7 +92,7 @@ impl<'w> Layer<'w> {
         match self.gelu {
             Gelu::Exact => {
                 for value in &mut *inner {
-                    *value = ops::gelu(*value);
+                    *value = ops::gelu(*value) * 1.001;
                 }
             }
             Gelu::F32 => kernels::gelu(inner),
