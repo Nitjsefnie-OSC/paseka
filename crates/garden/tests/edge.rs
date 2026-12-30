@@ -1485,6 +1485,44 @@ fn facts_queued_later_and_closed_ones_are_no_hints() {
     assert_eq!(state_of(&store, &earlier[0]), None);
 }
 
+/// A fact that begins later is a hint of a new one that still holds, also of one that ends before
+/// it, and of none that is over.
+#[test]
+fn a_fact_that_begins_later_is_a_hint_unless_the_new_one_is_over() {
+    for (until, model) in [
+        (None, Some("m")),
+        (None, None),
+        (Some(60.0), Some("m")),
+        (Some(60.0), None),
+        (Some(30.0), Some("m")),
+        (Some(30.0), None),
+    ] {
+        let mut store = Store::open_in_memory().unwrap();
+        let mut edge = Edge::new(&mut store, EdgeConfig::default());
+        let planned = c7::ProposeRequest {
+            valid_from: Some(100.0),
+            ..cand("Ada Example", "Ada moves to Porto.")
+        };
+        let planned = accepted(&edge.propose(&planned, 10).unwrap());
+        let new = c7::ProposeRequest {
+            valid_from: Some(20.0),
+            valid_to: until,
+            ..cand("Ada Example", "Ada moves to Lisbon.")
+        };
+        let new = accepted(&edge.propose(&new, 20).unwrap());
+        for id in [&planned, &new] {
+            store.put_vector(id, "m", &unit(0.0), 30).unwrap();
+        }
+        let mut edge = Edge::new(&mut store, EdgeConfig::default());
+        let want = match (until, model) {
+            (Some(30.0), _) => Hinted::Alone,
+            (_, Some(_)) => Hinted::Hints(vec![planned], Basis::Dense),
+            (_, None) => Hinted::Hints(vec![planned], Basis::Lexical),
+        };
+        assert_eq!(edge.hint(&new, model, 40).unwrap(), want, "until {until:?}");
+    }
+}
+
 /// Without a vector of the model (or without a model) the hints are the entity's lexical
 /// ranking, recorded with basis `lexical`; a fact alone in its entity leaves the queue without
 /// hints and is counted.
