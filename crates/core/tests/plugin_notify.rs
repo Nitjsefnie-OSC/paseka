@@ -244,7 +244,8 @@ fn a_notify_of_an_agent_client_or_job_run_is_published_once_under_its_outbox_id(
     let ids = notify_ids(&scratch);
     assert_eq!(ids.len(), 3);
 
-    assert_eq!(host.deliver_due(t), 3);
+    // The job's event has the time of its run, which can be a second after `t`.
+    assert_eq!(host.deliver_due(now()), 3);
     let payload = |n: i64| stored(&root, &format!("plugin:watcher:notify:{n}")).0;
     assert_eq!(
         payload(ids[0]),
