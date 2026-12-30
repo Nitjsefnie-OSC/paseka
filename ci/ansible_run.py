@@ -46,7 +46,8 @@ check:
             next run ends it, and ssh.service binds the port again;
   jump      a changed sshd setting on a host that only a jump host reaches (a second box of the
             image; the host's name resolves only there): the probe and the login after the switch
-            both go through it, so the run finishes without a rollback;
+            both go through it, so the run finishes without a rollback, and the login is a new one
+            although the connection's options name a control socket;
   manual    a changed sshd setting with the manual probe: the run waits until a login on the
             probe port (opened in the firewall for it) comes, then switches; a rerun changes
             nothing;
@@ -821,12 +822,16 @@ class Suite:
             proxy = (f"{self.ssh} -F none -i {self.tmp / 'classic'} -o BatchMode=yes -o StrictHostKeyChecking=no "
                      f"-o UserKnownHostsFile=/dev/null -W %h:%p {ADMIN}@{hop.ip}")
             rc, out = self.playbook("jump", "pq", {"paseka_hardening_ssh_max_auth_tries": 5},
-                                    host="paseka-target", ssh_args=f'-o ProxyCommand="{proxy}"')
+                                    host="paseka-target", ssh_args=f'-S {self.tmp / "mux"} -o ProxyCommand="{proxy}"')
         finally:
             hop.remove()
         if rc != 0:
             raise Failure(f"jump: exit {rc}:\n{out[-8000:]}")
         self.max_auth_tries("jump", 5)
+        logins = self.box.run("journalctl -q --no-pager -o cat _SYSTEMD_INVOCATION_ID="
+                              "$(systemctl show -p InvocationID --value ssh.service)").stdout
+        if f"Accepted publickey for {ADMIN} " not in logins:
+            raise Failure(f"jump: the switched sshd was never logged in to:\n{logins[-3000:]}")
         if self.login().returncode != 0:
             raise Failure("jump: no post-quantum login after the switch")
         self.ok("jump", "sshd switched on a host that only a jump host reaches, no rollback")
