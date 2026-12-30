@@ -250,11 +250,20 @@ newest release tag when it does not exist (at the newest tag while there is no r
 then opens the pull request of `main` into it, `release: cut 0.M.P`, unless `main` is already in
 the branch or the pull request is open. The maintainer merges it with a merge commit.
 
-**Candidates** (`release-gate.yml`, job `candidate`). After the gate's `install` and `upgrade`
+**Candidates** (`release-gate.yml`, job `candidate`). After the gate's `ci`, `install` and `upgrade`
 pass on a push to `release/0.M`, the branch's head is tagged as its next candidate `v0.M.P-rc.N`
 (the open candidate's version, else the patch after the branch's newest release, else `0.M.0`),
 unless a tag names it already or the branch moved on. A candidate is thus never a head the gate
 failed.
+
+**CI on the branch's own tree** (changed on 2026-12-30, issue #1262). Two backports open together
+are each tested alone, so the branch after the second merge can hold a tree no CI run saw
+(`v0.1.3-rc.4` did). Job `ci` of the gate and `release.yml`, for a release of the branch, ask
+`ci/release_ci.py` for a successful run of `ci.yml`, of a push or by hand, on the commit or on a
+parent with its tree. The cut's merge has the tree of `main`'s commit and passes at once; for any
+other head job `ci` starts `ci.yml` at the branch by `workflow_dispatch` and waits for it. `ci.yml`
+gets no trigger on `release/**`: to zizmor such a trigger publishes, and its cache-poisoning rule
+(above) would then refuse each cached step of the workflow.
 
 **Backports** (`backport.yml`). The label `backport` on a pull request merged into `main`, put on
 before or after the merge, cherry-picks its commit (`-x`; a merge commit against its first parent,

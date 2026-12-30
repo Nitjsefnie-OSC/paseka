@@ -17,7 +17,10 @@ name: Release gate
 # reaches a paid API. CI of ci.yml runs on the pull requests into the release branch, with the
 # clean install of their build (job systemd-units, shard root) and the upgrade from the
 # compatibility baseline v0.1.0-alpha.9 (job upgrade).
-# - `candidate` (a push only, after both jobs passed): tags the branch's head as its next release
+# - `ci` (a push only): CI (ci.yml) passed on the tree of the branch's head, not only on each pull
+#   request before its merge. The cut's merge has the tree of main's commit, which passed on its
+#   push; for any other head it starts ci.yml at the branch and waits for it (ci/release_ci.py).
+# - `candidate` (a push only, after the three jobs passed): tags the branch's head as its next release
 #   candidate v0.M.P-rc.N (ci/release_cycle.py candidate) unless a tag v* names it already (so
 #   the push that creates the branch at a tag, made by cut.yml, tags nothing) or the branch moved
 #   on. The tag is made with a token of the org's GitHub App paseka-bot (variable
@@ -144,8 +147,26 @@ jobs:
         if: failure()
         run: sudo journalctl --no-pager -o short-precise _UID="$(id -u pasekaup)" | tail -n 400 || true
 
+  ci:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    permissions:
+      contents: read # check out the head and its parents
+      actions: write # find the runs of ci.yml on them, start one
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: CI passed on the head's tree
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BRANCH: ${{ github.ref_name }}
+        run: python3 -I ci/release_ci.py "$GITHUB_SHA" --start "$BRANCH"
+
   candidate:
-    needs: [upgrade, install]
+    needs: [ci, upgrade, install]
     if: github.event_name == 'push'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
