@@ -10,8 +10,11 @@ mod support;
 
 use paseka_garden::api::{ApiError, Garden};
 use paseka_garden::model::{EntityId, EntityKind, Fact, FactId};
+use paseka_garden::store::MergeOrigin;
 use paseka_garden::wire::c7;
-use support::{attributed, entity, fact, lexical_garden, midnight, settle};
+use support::{
+    accept, attributed, done, entity, fact, hint, lexical_garden, midnight, settle, verdict,
+};
 
 /// When the facts were written: 2026-12-01, before every day the tests ask for.
 fn recorded() -> i64 {
@@ -544,4 +547,123 @@ fn of_two_current_spans_the_one_observed_last_is_listed() {
         .unwrap();
     assert_eq!(current_spans(&g).len(), 2);
     assert_eq!(december(&g), [("2026-12-15".into(), "f-new".into())]);
+}
+
+/// `text` about the event `e-fair`, which starts on `from` and ends on `to`, told by `source` at
+/// `observed`.
+#[allow(clippy::cast_precision_loss)]
+fn about_fair(
+    text: &str,
+    (from, to): (i64, Option<i64>),
+    source: c7::SourceKind,
+    observed: i64,
+) -> c7::ProposeRequest {
+    c7::ProposeRequest {
+        source_ref: format!("msg:{observed}"),
+        kind: Some(c7::EntityKind::Event),
+        source_kind: Some(source),
+        valid_from: Some(from as f64),
+        valid_to: to.map(|t| t as f64),
+        observed_at: Some(observed as f64),
+        ..support::cand("e-fair", text)
+    }
+}
+
+/// A garden that heard on 1 December of a fair on `day`.
+fn fair_on(day: &str) -> (Garden, String) {
+    let mut g = lexical_garden(&[], &[]);
+    event(&mut g, "e-fair", "Winter fair");
+    let said = about_fair(
+        "The winter fair is on its day.",
+        (midnight(day), None),
+        c7::SourceKind::Raw,
+        recorded(),
+    );
+    let old = accept(&mut g, &said, recorded());
+    settle(&mut g.store_mut(), recorded());
+    (g, old)
+}
+
+/// Writes `new` at `at`, which the judge finds to supersede `old`; the id of the change.
+fn supersedes(g: &mut Garden, old: &str, new: &c7::ProposeRequest, at: i64) -> u64 {
+    let id = accept(g, new, at);
+    assert_eq!(hint(g, &id, at + 1), [old]);
+    let judged = vec![verdict(old, c7::ReconcileRelation::Supersedes, "moved")];
+    let outcome = done(g, vec![(id, judged)], at + 2)
+        .remove(0)
+        .outcomes
+        .remove(0);
+    assert_eq!(outcome.applied, c7::ReconcileApplied::Superseded);
+    outcome.change_id.unwrap()
+}
+
+/// The days from 1 December to 31 January on which `g` lists an event.
+fn event_days(g: &Garden) -> Vec<String> {
+    let items = dated(g, "2026-12-01", "2027-01-31").unwrap().items;
+    items.into_iter().map(|i| i.day).collect()
+}
+
+#[test]
+fn a_moved_event_is_listed_on_its_new_day_alone_until_the_move_is_undone() {
+    let at = recorded() + 86_400;
+    let (mut g, old) = fair_on("2027-01-20");
+    let later = about_fair(
+        "The winter fair was moved to a later day.",
+        (midnight("2027-01-27"), None),
+        c7::SourceKind::Raw,
+        at,
+    );
+    let change = supersedes(&mut g, &old, &later, at);
+    assert_eq!(event_days(&g), ["2027-01-27"]);
+    g.garden_reconcile_undo(&c7::ReconcileUndoRequest { change_id: change }, at + 60)
+        .unwrap();
+    assert_eq!(event_days(&g), ["2027-01-20", "2027-01-27"]);
+
+    // The part kept after a new, earlier day starts at the end of that day.
+    let (mut g, old) = fair_on("2027-01-27");
+    let earlier = about_fair(
+        "The winter fair was moved to an earlier day.",
+        (midnight("2027-01-20"), Some(midnight("2027-01-21"))),
+        c7::SourceKind::Owner,
+        at,
+    );
+    supersedes(&mut g, &old, &earlier, at);
+    assert_eq!(event_days(&g), ["2027-01-20"]);
+}
+
+#[test]
+fn an_event_keeps_its_day_when_a_later_fact_tells_what_happened() {
+    let (mut g, old) = fair_on("2026-12-12");
+    let at = midnight("2026-12-13") + 36_000;
+    let after = about_fair(
+        "The winter fair is over, it was crowded on its day.",
+        (at, None),
+        c7::SourceKind::Raw,
+        at,
+    );
+    supersedes(&mut g, &old, &after, at);
+    assert_eq!(event_days(&g), ["2026-12-12"]);
+}
+
+#[test]
+fn an_event_of_several_days_that_a_merge_moved_keeps_its_day() {
+    let r = recorded();
+    let mut g = lexical_garden(&[], &[]);
+    let trip = event(&mut g, "e-trip", "Trip to the coast");
+    let same = event(&mut g, "e-coast", "Days at the coast");
+    let mut days = fact(
+        "f-trip",
+        &trip,
+        "The trip to the coast is from 5 to 9 January.",
+        midnight("2027-01-05"),
+        r,
+    );
+    days.valid_to = Some(midnight("2027-01-10"));
+    g.store_mut().insert_fact(&days).unwrap();
+    assert_eq!(event_days(&g), ["2027-01-05"]);
+    let origin = MergeOrigin::new("night");
+    g.store_mut()
+        .merge_entities(&EntityId(trip), &EntityId(same), &origin, r + 60)
+        .unwrap();
+    assert_eq!(event_days(&g), ["2027-01-05"]);
 }
