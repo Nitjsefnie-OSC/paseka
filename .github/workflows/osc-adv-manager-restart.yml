@@ -1,0 +1,44 @@
+name: osc-adv-manager-restart
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Restart a lingering account's manager and trace its sockets' command
+        run: |
+          set -u
+          sudo apt-get install -y -q strace > /dev/null
+          sudo useradd --create-home --shell /bin/bash probe
+          sudo groupadd probegroup
+          uid=$(id -u probe)
+          sudo loginctl enable-linger probe
+          sleep 5
+          sudo mkdir -p /etc/systemd/user/dbus.socket.d
+          printf '%s\n' '#!/bin/sh' 'n=$(date +%s%N)' 'env > /var/tmp/env-$n' 'exec strace -f -tt -s 200 -o /var/tmp/st-$n /bin/systemctl --user set-environment "$1"' | sudo tee /usr/local/bin/traced > /dev/null
+          sudo chmod 0755 /usr/local/bin/traced
+          printf '[Socket]\nExecStartPost=\nExecStartPost=-/usr/local/bin/traced DBUS_SESSION_BUS_ADDRESS=unix:path=%%t/bus\n' | sudo tee /etc/systemd/user/dbus.socket.d/trace.conf
+          try() {
+            echo "=== $1"; shift
+            s=$(date +%s%N); sudo timeout 120 "$@"; r=$?
+            echo "exit $r after $(( ($(date +%s%N) - s) / 1000000 )) ms, $(systemctl show -P SubState user@$uid.service)"
+            sudo systemctl show -P NRestarts,Result user@$uid.service
+          }
+          try "plain restart" systemctl restart user@$uid.service
+          sudo -u probe XDG_RUNTIME_DIR=/run/user/$uid systemctl --user show-environment
+          sudo usermod -aG probegroup probe
+          try "restart after a new group" systemctl restart user@$uid.service
+          printf '[Unit]\nDescription=s\n[Service]\nUser=probe\nExecStart=/bin/sleep inf\n' | sudo tee /etc/systemd/system/probe-sys.service > /dev/null
+          sudo sh -c "printf '[Unit]\nWants=user@$uid.service\nAfter=user@$uid.service\n' > /dev/null"
+          sudo systemctl daemon-reload; sudo systemctl start probe-sys.service
+          sudo -u probe sh -c "mkdir -p /run/user/$uid/kept"
+          try "restart with the runtime directory in use" systemctl restart user@$uid.service
+          sudo gpasswd -d probe probegroup
+          try "restart after a lost group" systemctl restart user@$uid.service
+          try "stop" systemctl stop user@$uid.service
+          try "start" systemctl start user@$uid.service
+          for f in $(ls /var/tmp/env-*); do echo "--- $f"; grep -a 'XDG\|DBUS\|SYSTEMCTL' $f; done
+          for f in $(ls /var/tmp/st-*); do echo "--- $f"; sudo grep -a 'connect\|execve\|exited\|poll\|getauxval\|bus' $f | tail -25; done
