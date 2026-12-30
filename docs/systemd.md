@@ -34,9 +34,10 @@ allow writes only to these directories, in the layout of ADR-0042 section 3:
 | `<state>/paseka/garden` | `garden.store`, `garden.core_file` |
 | `<state>/paseka/night` | `night.state` |
 | `<state>/paseka/hive` | the hive's store and cards, for its tools and its watchdog |
-| `<state>/paseka/uncertain`, `<state>/paseka/alert` | what the uncertain alerter and the failure alert already told |
+| `<state>/paseka/uncertain` | what the uncertain alerter already told |
 | `<runtime>/paseka` | `inbox.socket`, `engine.c6_socket`, `plugins.socket`, `memory.socket`, `garden.socket` |
 | `<runtime>/paseka-connectors` | `connectors.run_dir` |
+| `<runtime>/paseka-alert` | the days of the failure alert's notices |
 
 `<state>` is `$XDG_STATE_HOME` (default `$HOME/.local/state`), `<runtime>` is `$XDG_RUNTIME_DIR`,
 and each unit reads `$XDG_CONFIG_HOME/paseka/paseka.toml` (default `$HOME/.config/paseka/paseka.toml`)
@@ -201,8 +202,8 @@ its event.` Otherwise only when `unit-failed` exits non-zero, the inbox down or
 refusing, does the alert pipe three lines into `paseka-tg notify`: `paseka: <unit> failed on
 <host>, Result <result>.`, `The owner inbox could not take its event.` and the `journalctl --user
 -u <unit> -n 50 --no-pager` that shows the failure; it sends that notice at most once per unit,
-`Result` and UTC day, keeping the day of the last one in its state directory `paseka/alert`
-under the user's state home, its one written path. It runs in `paseka.slice` with the hardening
+`Result` and UTC day, keeping the day of the last one in `<runtime>/paseka-alert`, its one
+written path, so it works on a full disk too. It runs in `paseka.slice` with the hardening
 of `paseka-uncertain.service`. A failed notice fails it with the line of `paseka-tg notify` in its
 journal (`journalctl --user -u 'paseka-alert@*'`), where the reason the inbox did not take the
 event also is, and writes no day; it has no `Restart=`, no `OnFailure=` and no `[Install]`, so
@@ -215,6 +216,6 @@ The system units of [`deploy/systemd/system`](../deploy/systemd/system), the eng
 `OnFailure=paseka-system-alert@%N.service` instead: a system unit cannot start a user unit.
 Running as the paseka account, it runs that account's `paseka inbox unit-failed <unit> --system`,
 which reads the tail of the system journal, and on its failure sends the same notice with `journalctl -u <unit> -n 50
---no-pager`, with the same daily bound in `/var/lib/paseka-system-alert`
+--no-pager`, with the same daily bound in `/run/paseka-system-alert`
 (`journalctl -u 'paseka-system-alert@*'`). `deploy/install.sh --system <account>` installs it with
 the engine's system unit; `paseka-priv.service` reaches the agent only on a host where that ran.
