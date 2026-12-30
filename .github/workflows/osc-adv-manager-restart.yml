@@ -6,37 +6,17 @@ permissions:
 jobs:
   probe:
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 10
     steps:
-      - name: Restart a lingering account's manager in several ways
+      - name: Restart a lingering account's manager with and without the runner's XDG variables
         shell: bash
         run: |
           set +e
-          sudo apt-get install -y -q strace > /dev/null
-          systemctl --version | head -1
-          drop=/etc/systemd/user/dbus.socket.d
-          sudo mkdir -p $drop
-          printf '%s\n' '#!/bin/sh' 'n=$(date +%s%N)' 'env > /var/tmp/env-$n' 'ls -laR $XDG_RUNTIME_DIR/systemd > /var/tmp/ls-$n 2>&1' 'exec strace -f -tt -s 200 -o /var/tmp/st-$n /bin/systemctl --user set-environment "$1"' | sudo tee /usr/local/bin/traced > /dev/null
-          sudo chmod 0755 /usr/local/bin/traced
-          account() {
-            u=$1; sudo useradd --create-home --shell /bin/bash $u; uid=$(id -u $u); sudo loginctl enable-linger $u
-            for _ in $(seq 50); do [ "$(systemctl show -P SubState user@$uid.service)" = running ] && break; sleep 0.2; done
-          }
-          try() {
-            what=$1; shift
-            s=$(date +%s%N); sudo timeout 120 "$@" > /dev/null 2>&1; r=$?
-            echo "=== $uid $what: exit $r after $(( ($(date +%s%N) - s) / 1000000 )) ms, $(systemctl show -P SubState user@$uid.service)"
-          }
-          case_plain() { account pa; try "plain restart" systemctl restart user@$uid.service; try "a second restart" systemctl restart user@$uid.service; }
-          case_stop() { account pb; for i in 1 2 3; do try "stop" systemctl stop user@$uid.service; ls -la /run/user/$uid 2>&1 | head -3; try "start" systemctl start user@$uid.service; done; }
-          case_both() { account pc; try "restart with its runtime directory" systemctl restart user-runtime-dir@$uid.service user@$uid.service; }
-          case_stopdir() { account pd; try "stop both" systemctl stop user@$uid.service user-runtime-dir@$uid.service; try "start" systemctl start user@$uid.service; }
-          case_plain & case_stop & case_both & case_stopdir & wait
-          printf '[Socket]\nExecStartPost=\nExecStartPost=-/usr/local/bin/traced DBUS_SESSION_BUS_ADDRESS=unix:path=%%t/bus\n' | sudo tee $drop/trace.conf > /dev/null
-          sudo rm -f /var/tmp/env-* /var/tmp/st-* /var/tmp/ls-*
-          account pe; try "traced restart" systemctl restart user@$uid.service
-          for f in $(ls /var/tmp/env-*); do echo "--- $f"; grep -a 'XDG\|DBUS\|SYSTEMCTL' $f; done
-          for f in $(ls /var/tmp/ls-*); do echo "--- $f"; sudo cat $f; done
-          for f in $(ls /var/tmp/st-*); do echo "--- $f"; sudo grep -a 'connect\|execve\|exited\|poll\|bus\|access\|private\|sendmsg\|recvmsg' $f | tail -40; done
-          sudo journalctl --no-pager -o short-precise _UID=$uid + _SYSTEMD_UNIT=user@$uid.service | tail -60
+          grep -n 'XDG\|DBUS' /etc/environment; grep -rn 'XDG_RUNTIME_DIR' /etc/environment.d /etc/security/pam_env.conf /etc/default /etc/profile.d 2>/dev/null
+          sudo sed -i '/^XDG_RUNTIME_DIR=/d' /etc/environment
+          sudo useradd --create-home --shell /bin/bash pa; uid=$(id -u pa); sudo loginctl enable-linger pa; sleep 3
+          for i in 1 2 3; do
+            s=$(date +%s%N); sudo timeout 120 systemctl restart user@$uid.service; r=$?
+            echo "=== restart $i: exit $r after $(( ($(date +%s%N) - s) / 1000000 )) ms, $(systemctl show -P SubState user@$uid.service)"
+          done
           exit 0
