@@ -214,6 +214,120 @@ fn notify_ids(scratch: &Scratch) -> Vec<i64> {
 }
 
 #[test]
+fn before_a_notify_of_an_agent_client_or_job_run_is_published_once_under_its_outbox_id() {
+    let scratch = Scratch::new();
+    let (root, socket) = serve_inbox(&scratch.0);
+    let host = with_packages(
+        &scratch,
+        &[("watcher", watcher())],
+        Some((root.clone(), socket)),
+    );
+    let long = json!({"name": "notify", "payload": {
+        "text": "t".repeat(MAX_TEXT + 5), "ref": "r".repeat(MAX_REF + 5),
+    }});
+    host.call(
+        "watcher",
+        "fake_data",
+        events(json!([long])),
+        Face::Client,
+        "en",
+    )
+    .unwrap();
+    let agent = json!([notify("From the agent."), {"name": "notify", "payload": {"ref": "x"}}]);
+    host.call("watcher", "fake_data", events(agent), Face::Agent, "en")
+        .unwrap();
+    stage(&scratch, "watcher", &json!([notify("From the job.")]));
+    let t = now();
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    assert_eq!(host.run_jobs(t), Some(t + 3_600));
+    // The notify without a text is dropped at once.
+    assert!(audit(&host, "watcher").contains(&"notify without a text dropped".to_owned()));
+    let ids = notify_ids(&scratch);
+    assert_eq!(ids.len(), 3);
+
+    // The job's event has the time of its run, which can be a second after `t`.
+    assert_eq!(host.deliver_due(t), 3);
+    let payload = |n: i64| stored(&root, &format!("plugin:watcher:notify:{n}")).0;
+    assert_eq!(
+        payload(ids[0]),
+        json!({
+            "source": "plugin", "plugin": "watcher",
+            "text": "t".repeat(MAX_TEXT), "ref": "r".repeat(MAX_REF),
+        })
+    );
+    assert_eq!(
+        payload(ids[1]),
+        json!({"source": "plugin", "plugin": "watcher", "text": "From the agent."})
+    );
+    assert_eq!(payload(ids[2])["text"], "From the job.");
+    let (_, packet) = stored(&root, &format!("plugin:watcher:notify:{}", ids[2]));
+    assert_eq!(packet["kind"], "plugin_notify");
+    assert_eq!(packet["trust"], "untrusted-source-data");
+
+    // Once: every delivery is done.
+    assert_eq!(host.next_due(), None);
+    assert_eq!(host.deliver_due(t + 3_600), 0);
+    assert_eq!(inbox_event(&root, "").1, 3);
+}
+
+#[test]
+fn after_a_notify_of_an_agent_client_or_job_run_is_published_once_under_its_outbox_id() {
+    let scratch = Scratch::new();
+    let (root, socket) = serve_inbox(&scratch.0);
+    let host = with_packages(
+        &scratch,
+        &[("watcher", watcher())],
+        Some((root.clone(), socket)),
+    );
+    let long = json!({"name": "notify", "payload": {
+        "text": "t".repeat(MAX_TEXT + 5), "ref": "r".repeat(MAX_REF + 5),
+    }});
+    host.call(
+        "watcher",
+        "fake_data",
+        events(json!([long])),
+        Face::Client,
+        "en",
+    )
+    .unwrap();
+    let agent = json!([notify("From the agent."), {"name": "notify", "payload": {"ref": "x"}}]);
+    host.call("watcher", "fake_data", events(agent), Face::Agent, "en")
+        .unwrap();
+    stage(&scratch, "watcher", &json!([notify("From the job.")]));
+    let t = now();
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    assert_eq!(host.run_jobs(t), Some(t + 3_600));
+    // The notify without a text is dropped at once.
+    assert!(audit(&host, "watcher").contains(&"notify without a text dropped".to_owned()));
+    let ids = notify_ids(&scratch);
+    assert_eq!(ids.len(), 3);
+
+    // The job's event has the time of its run, which can be a second after `t`.
+    assert_eq!(host.deliver_due(now()), 3);
+    let payload = |n: i64| stored(&root, &format!("plugin:watcher:notify:{n}")).0;
+    assert_eq!(
+        payload(ids[0]),
+        json!({
+            "source": "plugin", "plugin": "watcher",
+            "text": "t".repeat(MAX_TEXT), "ref": "r".repeat(MAX_REF),
+        })
+    );
+    assert_eq!(
+        payload(ids[1]),
+        json!({"source": "plugin", "plugin": "watcher", "text": "From the agent."})
+    );
+    assert_eq!(payload(ids[2])["text"], "From the job.");
+    let (_, packet) = stored(&root, &format!("plugin:watcher:notify:{}", ids[2]));
+    assert_eq!(packet["kind"], "plugin_notify");
+    assert_eq!(packet["trust"], "untrusted-source-data");
+
+    // Once: every delivery is done.
+    assert_eq!(host.next_due(), None);
+    assert_eq!(host.deliver_due(t + 3_600), 0);
+    assert_eq!(inbox_event(&root, "").1, 3);
+}
+
+#[test]
 fn a_notify_of_an_agent_client_or_job_run_is_published_once_under_its_outbox_id() {
     let scratch = Scratch::new();
     let (root, socket) = serve_inbox(&scratch.0);
