@@ -635,6 +635,39 @@ fn a_cancelled_event_leaves_the_calendar_until_the_cancellation_is_undone() {
     }
 }
 
+/// A source the judge may not follow alone: the owner takes its word on the contradiction.
+#[test]
+#[allow(clippy::cast_precision_loss)]
+fn an_event_whose_cancellation_the_owner_accepted_leaves_the_calendar() {
+    let at = recorded() + 86_400;
+    // The cancellation ends never, before the day and after it.
+    for end in [None, Some("2027-01-01"), Some("2027-01-25")] {
+        let (mut g, old) = fair_on("2027-01-20");
+        let cancelled = c7::ProposeRequest {
+            source_kind: Some(c7::SourceKind::Internet),
+            valid_to: end.map(|day| midnight(day) as f64),
+            ..about_fair("The winter fair is cancelled.", at, at)
+        };
+        let id = accept(&mut g, &cancelled, at);
+        assert_eq!(hint(&mut g, &id, at + 1), std::slice::from_ref(&old));
+        let judged = vec![verdict(&old, c7::ReconcileRelation::Supersedes, "off")];
+        let outcome = done(&mut g, vec![(id, judged)], at + 2)
+            .remove(0)
+            .outcomes
+            .remove(0);
+        assert_eq!(outcome.applied, c7::ReconcileApplied::Contradiction);
+        assert_eq!(event_days(&g), ["2027-01-20"], "until {end:?}");
+        let open = c7::DigestRequest { limit: None };
+        let item = g.garden_digest(&open).unwrap().items.remove(0);
+        let take: c7::ResolveRequest = serde_json::from_value(serde_json::json!({
+            "proposal_id": item.proposal_id, "action": "accept",
+        }))
+        .unwrap();
+        g.garden_resolve(&take, at + 60).unwrap();
+        assert!(event_days(&g).is_empty(), "until {end:?}");
+    }
+}
+
 #[test]
 fn an_event_keeps_its_day_when_a_later_fact_tells_what_happened() {
     let (mut g, old) = fair_on("2026-12-12");
