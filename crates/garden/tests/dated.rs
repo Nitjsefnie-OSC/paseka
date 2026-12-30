@@ -572,15 +572,26 @@ fn fair_on(day: &str) -> (Garden, String) {
     (g, old)
 }
 
-/// Writes `new` at `at`, which the judge finds to supersede its hint `old`; the id of the change.
-fn supersedes(g: &mut Garden, old: &str, new: &c7::ProposeRequest, at: i64) -> u64 {
+/// Writes `new` at `at`, for which the judge finds `relation` to its hint `old`; what came of it.
+fn judged(
+    g: &mut Garden,
+    old: &str,
+    new: &c7::ProposeRequest,
+    relation: c7::ReconcileRelation,
+    at: i64,
+) -> c7::ReconcileOutcome {
     let id = accept(g, new, at);
     assert!(hint(g, &id, at + 1).iter().any(|h| h == old));
-    let judged = vec![verdict(old, c7::ReconcileRelation::Supersedes, "moved")];
-    let outcome = done(g, vec![(id, judged)], at + 2)
+    let verdicts = vec![verdict(old, relation, "one event")];
+    done(g, vec![(id, verdicts)], at + 2)
         .remove(0)
         .outcomes
-        .remove(0);
+        .remove(0)
+}
+
+/// Writes `new` at `at`, which the judge finds to supersede its hint `old`; the id of the change.
+fn supersedes(g: &mut Garden, old: &str, new: &c7::ProposeRequest, at: i64) -> u64 {
+    let outcome = judged(g, old, new, c7::ReconcileRelation::Supersedes, at);
     assert_eq!(outcome.applied, c7::ReconcileApplied::Superseded);
     outcome.change_id.unwrap()
 }
@@ -696,6 +707,74 @@ fn an_event_whose_cancellation_the_owner_accepted_leaves_the_calendar() {
         .unwrap();
         g.garden_resolve(&take, at + 60).unwrap();
         assert!(event_days(&g).is_empty(), "until {end:?}");
+    }
+}
+
+/// The judge takes two facts of one event for the same statement, although they name different days:
+/// one of the days would be lost with the new fact.
+#[test]
+#[allow(clippy::cast_precision_loss)]
+fn a_duplicate_verdict_on_another_day_leaves_both_days() {
+    let at = recorded() + 86_400;
+    let said = "The winter fair is in the Old Town.";
+    for (day, end, new, told) in [
+        // Told from an earlier day, moved to a later one, and the next date of one that happens again,
+        // before the date before it and after it.
+        ("2027-01-27", None, "2027-01-20", at),
+        ("2027-01-20", Some("2027-01-21"), "2027-01-27", at),
+        ("2026-12-16", None, "2027-01-20", at),
+        ("2026-12-16", None, "2027-01-20", midnight("2026-12-18")),
+    ] {
+        let mut g = lexical_garden(&[], &[]);
+        event(&mut g, "e-fair", "Winter fair");
+        let first = c7::ProposeRequest {
+            valid_to: end.map(|end| midnight(end) as f64),
+            ..about_fair("The winter fair is on.", midnight(day), recorded())
+        };
+        let old = accept(&mut g, &first, recorded());
+        settle(&mut g.store_mut(), recorded());
+        let other = about_fair(said, midnight(new), told);
+        let outcome = judged(&mut g, &old, &other, c7::ReconcileRelation::Duplicate, told);
+        let mut both = [day, new];
+        both.sort_unstable();
+        assert_eq!(event_days(&g), both, "told at {told}");
+        assert_eq!(
+            (outcome.applied, outcome.change_id),
+            (c7::ReconcileApplied::NotApplied, None),
+            "{both:?}, told at {told}"
+        );
+    }
+}
+
+/// A fact that names no day begins when it was told, which is no other day of the event.
+#[test]
+#[allow(clippy::cast_precision_loss)]
+fn a_duplicate_verdict_on_the_same_day_on_none_or_on_days_gone_merges() {
+    let at = midnight("2026-12-18") + 36_000;
+    let day = Some("2027-01-20");
+    for (old, new, days) in [
+        (day, day, vec!["2027-01-20"]),
+        (day, None, vec!["2027-01-20"]),
+        (None, day, vec![]),
+        (Some("2026-12-12"), Some("2026-12-13"), vec!["2026-12-12"]),
+    ] {
+        let mut g = lexical_garden(&[], &[]);
+        event(&mut g, "e-fair", "Winter fair");
+        let said = |text: &str, day: Option<&str>, told: i64| c7::ProposeRequest {
+            valid_from: day.map(|day| midnight(day) as f64),
+            ..about_fair(text, told, told)
+        };
+        let first = said("The winter fair is on.", old, recorded());
+        let id = accept(&mut g, &first, recorded());
+        settle(&mut g.store_mut(), recorded());
+        let again = said("The winter fair is in the Old Town.", new, at);
+        let outcome = judged(&mut g, &id, &again, c7::ReconcileRelation::Duplicate, at);
+        assert_eq!(
+            outcome.applied,
+            c7::ReconcileApplied::Merged,
+            "{old:?}, {new:?}"
+        );
+        assert_eq!(event_days(&g), days, "{old:?}, {new:?}");
     }
 }
 
