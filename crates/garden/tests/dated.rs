@@ -735,3 +735,21 @@ fn an_event_of_several_days_that_a_merge_moved_keeps_its_day() {
         .unwrap();
     assert_eq!(event_days(&g), ["2027-01-05"]);
 }
+
+#[test]
+#[allow(clippy::cast_precision_loss)]
+fn an_event_of_one_day_moved_to_a_later_day_leaves_its_old_day() {
+    let at = recorded() + 86_400;
+    let day = midnight("2027-01-20");
+    let mut g = lexical_garden(&[], &[]);
+    event(&mut g, "e-fair", "Winter fair");
+    let said = c7::ProposeRequest {
+        valid_to: Some((day + 86_399) as f64),
+        ..about_fair("The winter fair is on its day.", day, recorded())
+    };
+    let old = accept(&mut g, &said, recorded());
+    settle(&mut g.store_mut(), recorded());
+    let later = about_fair("The winter fair was moved.", midnight("2027-01-27"), at);
+    supersedes(&mut g, &old, &later, at);
+    assert_eq!(event_days(&g), ["2027-01-27"]);
+}
