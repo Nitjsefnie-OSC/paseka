@@ -13,8 +13,8 @@ use paseka_garden::edge::{Edge, EdgeConfig, Hinted, Outcome, proof_count};
 use paseka_garden::model::FactId;
 use paseka_garden::wire::c7;
 use support::{
-    JUDGE, accept, cand, current, done, entity_id, hint, lexical_garden, searched, settle, taken,
-    verdict,
+    JUDGE, accept, cand, current, done, entity_id, hint, lexical_garden, repeat, searched,
+    settle, taken, verdict,
 };
 
 const DAY: i64 = 86_400;
@@ -391,6 +391,61 @@ fn a_trusted_fact_dated_no_later_does_not_supersede_a_higher_ranked_one() {
         assert!(
             current(g.store(), &salary) && current(g.store(), &last),
             "valid from {from}"
+        );
+    }
+}
+
+/// The owner's plan for day 300 told at `T0`, judged on day 2 against a fact told on day 1: it
+/// goes when the fact's source ranks no lower and nobody stated the plan again since, and a fact
+/// that had begun by then never goes this way.
+#[test]
+fn a_plan_gives_way_only_to_a_later_word_of_no_lower_rank() {
+    let said = |text: &str, source, from, at: i64| c7::ProposeRequest {
+        observed_at: Some(at as f64),
+        ..candidate(text, source, from, None)
+    };
+    let told = T0 + DAY;
+    for (source, from, again, applied) in [
+        (
+            c7::SourceKind::Owner,
+            DAY_300,
+            None,
+            c7::ReconcileApplied::Superseded,
+        ),
+        (
+            c7::SourceKind::Raw,
+            DAY_300,
+            None,
+            c7::ReconcileApplied::Contradiction,
+        ),
+        (
+            c7::SourceKind::Owner,
+            DAY_300,
+            Some(told + 60),
+            c7::ReconcileApplied::Contradiction,
+        ),
+        (
+            c7::SourceKind::Owner,
+            told,
+            None,
+            c7::ReconcileApplied::Contradiction,
+        ),
+    ] {
+        let mut g = lexical_garden(&[], &[]);
+        let plan = |at| said("Ada moves to Porto.", c7::SourceKind::Owner, from, at);
+        let old = accept(&mut g, &plan(T0), T0);
+        if let Some(at) = again {
+            repeat(&mut g, &plan(at), at);
+        }
+        let now = T0 + 2 * DAY;
+        let new = said("Ada moves to Lisbon.", source, T0 - DAY, told);
+        let new = accept(&mut g, &new, now);
+        assert_eq!(hint(&mut g, &new, now), std::slice::from_ref(&old));
+        let judged = vec![verdict(&old, c7::ReconcileRelation::Supersedes, "changed")];
+        let items = done(&mut g, vec![(new, judged)], now);
+        assert_eq!(
+            items[0].outcomes[0].applied, applied,
+            "{source:?} from {from}, again {again:?}"
         );
     }
 }

@@ -4,7 +4,7 @@ use rusqlite::{Connection, Row, params};
 
 use super::refutation::Refutation;
 use super::rows::{
-    HOLDS, SEED_COLS, SEED_HOLDS, SEED_KEPT, SEED_PROCESSED, SEED_STANDS, SEED_VISIBLE, SEED_WAITS,
+    SEED_COLS, SEED_HOLDS, SEED_KEPT, SEED_PROCESSED, SEED_STANDS, SEED_VISIBLE, SEED_WAITS,
     VISIBLE, query_seeds,
 };
 use super::seedbed::{Indexed, day_record, document_record};
@@ -66,7 +66,7 @@ impl Store {
     }
 
     /// [`Store::lexical`] over the facts about `e` only, private ones and those waiting for the
-    /// night's judge included; no records.
+    /// night's judge included; no records. With `later` those that begin after `valid_at` too.
     ///
     /// # Errors
     ///
@@ -78,8 +78,9 @@ impl Store {
         k: usize,
         valid_at: UnixTime,
         known_at: UnixTime,
+        later: bool,
     ) -> Result<Vec<(FactId, f32)>, StoreError> {
-        let hits = self.lexical_where(q, k, valid_at, known_at, &Over::Entity(e))?;
+        let hits = self.lexical_where(q, k, valid_at, known_at, &Over::Entity { id: e, later })?;
         hits.into_iter()
             .map(|(hit, score)| match hit {
                 Indexed::Fact(id) => Ok((id, score)),
@@ -112,13 +113,14 @@ impl Store {
              LEFT JOIN facts f ON f.seq = fact_fts.rowid
              LEFT JOIN seedbed s ON s.seq = -fact_fts.rowid
              WHERE fact_fts MATCH ?4
-               AND ((f.seq IS NOT NULL AND {HOLDS} AND {VISIBLE} AND (?6 IS NULL OR f.entity = ?6)
+               AND ((f.seq IS NOT NULL AND {holds} AND {VISIBLE} AND (?6 IS NULL OR f.entity = ?6)
                      AND {facts})
                  OR (?6 IS NULL AND {owner} AND s.seq IS NOT NULL AND {SEED_VISIBLE}
                      AND {SEED_KEPT} AND ({SEED_HOLDS}
                        OR ({SEED_PROCESSED} AND {document})
                        OR ({SEED_STANDS} AND {day} AND {SEED_WAITS}))))
              ORDER BY rank, fact_fts.rowid LIMIT ?5",
+            holds = over.holds(),
             facts = view.facts,
             owner = view.owner,
             document = document_record(),

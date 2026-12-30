@@ -572,10 +572,10 @@ fn fair_on(day: &str) -> (Garden, String) {
     (g, old)
 }
 
-/// Writes `new` at `at`, which the judge finds to supersede `old`; the id of the change.
+/// Writes `new` at `at`, which the judge finds to supersede its hint `old`; the id of the change.
 fn supersedes(g: &mut Garden, old: &str, new: &c7::ProposeRequest, at: i64) -> u64 {
     let id = accept(g, new, at);
-    assert_eq!(hint(g, &id, at + 1), [old]);
+    assert!(hint(g, &id, at + 1).iter().any(|h| h == old));
     let judged = vec![verdict(old, c7::ReconcileRelation::Supersedes, "moved")];
     let outcome = done(g, vec![(id, judged)], at + 2)
         .remove(0)
@@ -592,19 +592,47 @@ fn event_days(g: &Garden) -> Vec<String> {
 }
 
 #[test]
+#[allow(clippy::cast_precision_loss)]
 fn a_moved_event_is_listed_on_its_new_day_alone_until_the_move_is_undone() {
     let at = recorded() + 86_400;
-    let (mut g, old) = fair_on("2027-01-20");
-    let later = about_fair(
-        "The winter fair was moved to a later day.",
-        midnight("2027-01-27"),
-        at,
-    );
-    let change = supersedes(&mut g, &old, &later, at);
-    assert_eq!(event_days(&g), ["2027-01-27"]);
-    g.garden_reconcile_undo(&c7::ReconcileUndoRequest { change_id: change }, at + 60)
-        .unwrap();
-    assert_eq!(event_days(&g), ["2027-01-20", "2027-01-27"]);
+    for (day, both) in [
+        ("2027-01-27", ["2027-01-20", "2027-01-27"]),
+        ("2027-01-13", ["2027-01-13", "2027-01-20"]),
+    ] {
+        for end in [None, Some((midnight(day) + 86_400) as f64)] {
+            let (mut g, old) = fair_on("2027-01-20");
+            let moved = c7::ProposeRequest {
+                valid_to: end,
+                ..about_fair("The winter fair was moved.", midnight(day), at)
+            };
+            let change = supersedes(&mut g, &old, &moved, at);
+            assert_eq!(event_days(&g), [day], "until {end:?}");
+            let undo = c7::ReconcileUndoRequest { change_id: change };
+            g.garden_reconcile_undo(&undo, at + 60).unwrap();
+            assert_eq!(event_days(&g), both, "until {end:?}");
+        }
+    }
+}
+
+#[test]
+#[allow(clippy::cast_precision_loss)]
+fn a_cancelled_event_leaves_the_calendar_until_the_cancellation_is_undone() {
+    let at = recorded() + 86_400;
+    // The cancellation ends never, before the day and after it.
+    for end in [None, Some("2027-01-01"), Some("2027-02-01")] {
+        let (mut g, old) = fair_on("2027-01-20");
+        let cancelled = c7::ProposeRequest {
+            valid_to: end.map(|day| midnight(day) as f64),
+            ..about_fair("The winter fair is cancelled.", at, at)
+        };
+        let change = supersedes(&mut g, &old, &cancelled, at);
+        assert!(event_days(&g).is_empty(), "until {end:?}");
+        let fair = EntityId("e-fair".into());
+        assert_eq!(g.store().current_count(&fair).unwrap(), 1, "until {end:?}");
+        let undo = c7::ReconcileUndoRequest { change_id: change };
+        g.garden_reconcile_undo(&undo, at + 60).unwrap();
+        assert_eq!(event_days(&g), ["2027-01-20"], "until {end:?}");
+    }
 }
 
 #[test]

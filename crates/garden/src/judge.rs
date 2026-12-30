@@ -362,10 +362,11 @@ fn precedence(r: c7::ReconcileRelation) -> u8 {
 
 /// Applies the judge `judge`'s verdicts on one fact at `now` in one unit of work (ADR-0096
 /// section 2), after [`check`]: every contradiction is recorded as an open digest item; only
-/// without one are the supersedes applied, by source rank or, for a later dated `raw` or `owner`
-/// fact, over an open-ended earlier one (one the rule forbids is recorded as a contradiction);
-/// only without either is the first duplicate, by hint rank, applied, which retracts the new
-/// fact in favour of the earlier one, adds its sources and a proof to it. A supersede or
+/// without one are the supersedes applied, by source rank, for a later dated `raw` or `owner`
+/// fact over an open-ended earlier one, or for a fact told later over one that was still ahead
+/// (one the rule forbids is recorded as a contradiction); only without either is the first
+/// duplicate, by hint rank, applied, which retracts the new fact in favour of the earlier one,
+/// adds its sources and a proof to it. A supersede or
 /// duplicate of a pair of different visibility ([`Store::same_visibility`]) links the two
 /// instead and is `not_applied` with the note [`LINKED`], a change. A verdict whose hint or new
 /// fact is no longer current is `stale`, and one another verdict took precedence over
@@ -645,10 +646,13 @@ impl Applied {
                 Did::of(c7::ReconcileApplied::NotApplied, None)
             }
             c7::ReconcileRelation::Supersedes => {
+                let ahead = ahead(fact, &hint);
                 if supersedes(fact, &hint)
+                    || (ahead && replans(edge.store(), fact, &hint)?)
                     || (self.rests == Rests::Sources && said_later(fact, &hint))
                 {
-                    edge.retract(&hint_id, id, true, now)?;
+                    // Nothing it says ever held, so no part of it stays believed.
+                    edge.retract(&hint_id, id, !ahead, now)?;
                     let pinned = edge.carry_pin(&hint_id, id)?;
                     self.superseded = true;
                     Did::of(c7::ReconcileApplied::Superseded, None).pinned(pinned)
@@ -683,6 +687,19 @@ fn supersedes(new: &Fact, old: &Fact) -> bool {
             && new.valid_from > old.valid_from
             && old.valid_to.is_none()
             && !both_births(new, old))
+}
+
+/// Whether `old` begins after `new` does and was still ahead when `new` was told: a plan that `new`
+/// moves to an earlier day or cancels.
+fn ahead(new: &Fact, old: &Fact) -> bool {
+    old.valid_from > new.valid_from.max(new.provenance.observed_at)
+}
+
+/// Whether `new` replaces the plan `old` ([`ahead`]), although the earlier `valid_from` loses by
+/// the rank order: its source ranks no lower, and none has stated `old` since `new` was told.
+fn replans(store: &Store, new: &Fact, old: &Fact) -> Result<bool, EdgeError> {
+    let trusted = source_rank(new.provenance.kind) >= source_rank(old.provenance.kind);
+    Ok(trusted && stated_at(store, &old.id)? <= new.provenance.observed_at)
 }
 
 /// Whether `new` may supersede `old` by its date alone, once the check of a card has read what the

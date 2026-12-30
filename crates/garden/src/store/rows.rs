@@ -19,16 +19,25 @@ pub(super) const FACT_COLS: &str = "f.id, f.entity, f.text, f.domain, f.attribut
 /// (`facts::copy_id`); an id without `~` names no copy.
 pub(crate) const COPIED_FROM: &str = "rtrim(rtrim(id, '0123456789.-'), '~')";
 
+/// The part of `stands!` without the start of the valid time: not over at `?1`, written by `?2` and
+/// not expired then.
+#[rustfmt::skip]
+macro_rules! lasts {
+    ($a:literal, $recorded:literal) => {
+        concat!(
+            "(", $a, ".valid_to IS NULL OR ?1 < ", $a, ".valid_to)",
+            " AND ", $a, ".", $recorded, " <= ?2",
+            " AND (", $a, ".expires_at IS NULL OR ?2 < ", $a, ".expires_at)"
+        )
+    };
+}
+
 /// The part of `holds!` without the end of the transaction axis: valid at `?1`, written by `?2`
 /// and not expired then.
 #[rustfmt::skip]
 macro_rules! stands {
     ($a:literal, $recorded:literal) => {
-        concat!(
-            $a, ".valid_from <= ?1 AND (", $a, ".valid_to IS NULL OR ?1 < ", $a, ".valid_to)",
-            " AND ", $a, ".", $recorded, " <= ?2",
-            " AND (", $a, ".expires_at IS NULL OR ?2 < ", $a, ".expires_at)"
-        )
+        concat!($a, ".valid_from <= ?1 AND ", lasts!($a, $recorded))
     };
 }
 
@@ -81,6 +90,12 @@ macro_rules! visible {
 
 /// [`Fact::holds`] over alias `f`.
 pub(crate) const HOLDS: &str = holds!("f", "recorded_at", "superseded_at");
+
+/// [`HOLDS`] without the start of the valid time: the facts that begin after `?1` too.
+pub(super) const HOLDS_OR_BEGINS: &str = concat!(
+    lasts!("f", "recorded_at"),
+    " AND (f.superseded_at IS NULL OR ?2 < f.superseded_at)"
+);
 
 /// A fact over alias `f` that does not wait for the night's judge (ADR-0096 section 1). Every
 /// reader of facts adds it to its query; the edge, the hints, the judge, `forget`, merges and
