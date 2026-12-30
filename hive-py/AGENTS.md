@@ -354,7 +354,11 @@ are taken, so a collector that fails, hangs or dies is an ordinary failed script
 ## Watchdog
 
 `hive.py watchdog` (`watchdog.Watchdog.run`, ADR-0101) is one run of the stall watchdog, a oneshot outside the
-dispatcher that the user timer `paseka-hive-watchdog.timer` starts every 5 minutes. It calls no model. A run:
+dispatcher that the user timer `paseka-hive-watchdog.timer` starts every 5 minutes. It calls no model. Before the
+store is opened, which fails on a full disk, `watchdog.disk_free` sends one `paseka-tg notify` for the file systems of
+`/`, `/var`, the home and the store's directory with less than `disk_free_mb` (2048) left, each at most once per
+`cooldown_s.disk_free` (21600) by the age of its mark `disk_free.<device>` in `$RUNTIME_DIRECTORY`, else beside the store;
+a failure is a stderr line and exit 1. A run then:
 
 1. sends the overdue alerts: the reminders' fallback (Reminders, above) over the open reminders the actor `watchdog`
    created, as `watchdog`, under the dispatcher's lock file tried every second for `lock_wait_s` (150) and without it

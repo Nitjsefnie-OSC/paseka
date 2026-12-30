@@ -53,7 +53,8 @@
   hive.py reminder withdraw CARD --reason TEXT [--by ACTOR]   withdraw a claimed reminder; nothing is sent
   hive.py watchdog          one run of the stall watchdog (its timer's oneshot): sends the overdue alerts, makes an
                  alert of each stall condition past its cooldown, publishes them; prints a JSON summary,
-                 exit 1 after a source named in [watchdog] failed
+                 exit 1 after a source named in [watchdog] failed; first tells the owner of a disk
+                 with less than disk_free_mb left, exit 1 when that is not sent
   hive.py cooldown list [--json]   the active provider (vendor) and executor cooldowns: kind, name, until, failures
                  or reason
   hive.py cooldown clear NAME --reason TEXT [--by ACTOR]   lift the active cooldowns of vendor or executor NAME once
@@ -500,6 +501,9 @@ def main(argv=None):
         # Read only, before the writer's connect: a long-lived read path writes nothing.
         from hive import reader
         return reader.serve(cfg)
+    disk_errors = watchdog.disk_free(cfg) if a.cmd == 'watchdog' else []
+    for error in disk_errors:
+        print(f'hive: watchdog: {error}', file=sys.stderr)
     # A CLI write waits busy_timeout (30 s) per attempt; ride out a stuck writer before failing.
     try:
         conn = store.connect(cfg['db'], begin_retries=0 if a.cmd in ('daemon', 'tick') else 2)
@@ -938,7 +942,7 @@ def main(argv=None):
             print(f'hive: watchdog: {error}', file=sys.stderr)
         for skipped in summary['skipped']:
             print(f'hive: watchdog: skipped: {skipped}', file=sys.stderr)
-        return 1 if summary['errors'] else 0
+        return 1 if summary['errors'] or disk_errors else 0
 
     if a.cmd in ('tick', 'daemon') and cfg['head_isolation']['enabled']:
         try:

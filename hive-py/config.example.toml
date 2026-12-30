@@ -111,6 +111,7 @@ command_timeout_s = 30     # one run of escalations_command or journal_command
 lock_wait_s = 150          # wait this long for the dispatcher's lock before the fallback sends without it
 finished_wait_s = 600      # a head still waits on a PR or workflow run that finished this long ago
 gh_command = ["gh"]        # reads those PRs and runs: `pr view N --json ...`, `run view N --json ...`
+disk_free_mb = 2048        # /, /var, the home or the store's directory has less left; above [resources] min_free_mb
 
 [watchdog.cooldown_s]
 queue_stalled = 3600
@@ -122,6 +123,7 @@ bridge_token_refused = 3600
 model_changed = 21600
 vendor_auth = 3600
 wait_on_finished = 3600
+disk_free = 21600
 
 # A failed worker round waits base_s doubled per consecutive retry, capped at max_s.
 # A judge rework is not a failure and takes no backoff: its next round starts on the next tick. Neither does a

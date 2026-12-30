@@ -38,6 +38,7 @@ allow writes only to these directories, in the layout of ADR-0042 section 3:
 | `<runtime>/paseka` | `inbox.socket`, `engine.c6_socket`, `plugins.socket`, `memory.socket`, `garden.socket` |
 | `<runtime>/paseka-connectors` | `connectors.run_dir` |
 | `<runtime>/paseka-alert` | the days of the failure alert's notices |
+| `<runtime>/paseka-hive-watchdog` | when the hive's watchdog last told of each disk that fills up |
 
 `<state>` is `$XDG_STATE_HOME` (default `$HOME/.local/state`), `<runtime>` is `$XDG_RUNTIME_DIR`,
 and each unit reads `$XDG_CONFIG_HOME/paseka/paseka.toml` (default `$HOME/.config/paseka/paseka.toml`)
@@ -118,7 +119,10 @@ the channel.
 
 `paseka-hive-watchdog.service` runs the hive's `hive.py watchdog` once: it sends the hive's overdue
 stall alerts through `paseka-tg notify`, checks the stall conditions of the hive config's
-`[watchdog]` and publishes an alert for each new one to the owner inbox. The interpreter, `hive.py`
+`[watchdog]` and publishes an alert for each new one to the owner inbox. Before that it tells the
+owner through `paseka-tg notify`, every 6 hours at most, when `/`, `/var`, the home or the directory
+of the hive's store has less than `disk_free_mb` (2048) MiB left; it cannot see a `/tmp` or
+`/var/tmp` on a file system of its own. The interpreter, `hive.py`
 and the hive's config come from `$XDG_CONFIG_HOME/paseka/hive-watchdog.env` (`HIVE_CLI`,
 `HIVE_CONFIG`), and a drop-in names the directory of the hive's store in `ReadWritePaths=`. It
 allows `AF_UNIX`, `AF_INET` and `AF_INET6` and has no `[Install]`; `paseka-hive-watchdog.timer`

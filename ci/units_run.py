@@ -70,7 +70,8 @@ answer and its ``generations`` table. Those files are removed at the end.
 fresh synthetic hive in its default root, named by its env-file: started by hand on the healthy
 hive it must end with ``Result=success`` and no alert, and after a vendor cooldown is put into the
 store with ``Result=success`` and one ``watchdog_alert`` card due, without calling ``paseka-tg``
-(ADR-0101).
+(ADR-0101). With a limit no disk meets, the first of two starts sends one notice of the free space
+through ``paseka-tg notify``.
 
 MODE ``default`` runs on the runner's own user namespace setting: a unit the manager starts
 without its mount namespace is a notice quoting the journal, and a fatal exit of ``paseka-tg``
@@ -2432,6 +2433,28 @@ def watchdog_twice(dirs: dict[str, Path]) -> str:
     return f"oneshot Result=success twice: no alert on the healthy hive, then alert {alerts[0][0]} due"
 
 
+def watchdog_low_disk(dirs: dict[str, Path]) -> str:
+    """With a `disk_free_mb` above any disk, a start of `paseka-hive-watchdog.service` calls
+    `paseka-tg notify` once; the next one, by the mark in the unit's runtime directory, does not."""
+    root = dirs["state"] / "hive" / "watchdog"
+    config, calls = root / "config.toml", root / "tg-calls"
+    text = config.read_text(encoding="utf-8")
+    low = text.replace("disk_free_mb = 2048", "disk_free_mb = 1000000000")
+    if low == text:
+        raise Failure(f"{config} has no disk_free_mb = 2048")
+    config.write_text(low, encoding="utf-8")
+    receipt = json.dumps({"chats": [{"chat_id": 1, "message_ids": [1]}]})
+    (root / "bin" / "paseka-tg").write_text(
+        f"#!/bin/sh\n{{ cat; echo; }} >> \"{calls}\"\necho '{receipt}'\n", encoding="utf-8",
+    )
+    for start in ("first", "second"):
+        watchdog_start(root)
+        sent = calls.read_text(encoding="utf-8").splitlines() if calls.exists() else []
+        if len(sent) != 1 or "the disk is filling up: / has " not in sent[0]:
+            raise Failure(f"{WATCHDOG} on a low disk, {start} start: sent {sent}")
+    return f"two starts, one notice: {sent[0]!r}"
+
+
 def restart(api: FakeBotApi, paseka: Path, config: Path) -> str:
     restarted = fatal_restart(api)
     status_up(paseka, config)
@@ -2552,6 +2575,9 @@ def run_checks(notices: Notices, mode: str, work: Path, bindir: Path) -> bool:
                 starts, f"{mode} {UNCERTAIN} once", lambda: uncertain_once(api),
             )
         passed &= notices.check(starts, f"{mode} {WATCHDOG} twice", lambda: watchdog_twice(dirs))
+        passed &= notices.check(
+            starts, f"{mode} {WATCHDOG} low disk", lambda: watchdog_low_disk(dirs),
+        )
         # The alerts' events must stay pending: once a turn of the owner session is journaled the
         # inbox would deliver them, and the fake qb holds each turn into the engine's stop.
         (Path(str(values["inbox.root"])) / "ENABLED").unlink()

@@ -2,13 +2,16 @@
 `paseka-tg` and an injected clock, with no dispatcher ticking: each stall condition makes exactly one `watchdog_alert`, a
 healthy hive none, a repeat only after its cooldown; an alert nobody claims or whose claim falls silent is sent once as
 it is with its receipt recorded and the secretary told, a withdrawn one never, and a failed send is retried and not
-delivered."""
+delivered. A disk that fills up is told without the store."""
 import datetime
 import fcntl
 import json
+import os
+import sqlite3
 import subprocess
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from fake_delivery import FakeAdapter
@@ -442,7 +445,76 @@ def test_cli_runs_one_pass_and_prints_its_summary(hive, capsys):
     assert code == 0 and json.loads(out)['fired'] == []
 
 
+@pytest.fixture
+def disk(monkeypatch, tmp_path):
+    """The free MiB of each file system the watchdog asks for, by path, `root` for every other one; the marks of the
+    notices are in `run`, the unit's runtime directory."""
+    monkeypatch.setenv('RUNTIME_DIRECTORY', str(tmp_path / 'run'))
+    (tmp_path / 'run').mkdir()
+    monkeypatch.setenv('HOME', str(tmp_path / 'home'))
+    (tmp_path / 'home').mkdir()
+    free = {'root': 50000}
+    real_stat = os.stat
+    devices = {}
+
+    def stat(path, *args, **kw):
+        found = real_stat(path, *args, **kw)
+        if str(path) not in ('/', '/var', str(tmp_path / 'home'), str(tmp_path)):
+            return found
+        device = devices.setdefault(str(path), len(devices) + 1) if str(path) in free else 0
+        return os.stat_result([*found[:2], device, *found[3:]])
+
+    def statvfs(path):
+        return SimpleNamespace(f_bavail=free.get(str(path), free['root']) * 256, f_frsize=4096)
+    monkeypatch.setattr(os, 'stat', stat)
+    monkeypatch.setattr(os, 'statvfs', statvfs)
+    return free
+
+
+def test_a_disk_that_fills_up_is_told_directly_though_the_store_does_not_open(hive, disk, monkeypatch, tmp_path, capsys):
+    def full(*args, **kw):
+        raise sqlite3.OperationalError('database or disk is full')
+    monkeypatch.setattr(store, 'connect', full)
+    assert cli(capsys, 'watchdog')[0] == 1 and tg_calls(tmp_path) == []
+    disk['root'] = 2047
+    code, _, err = cli(capsys, 'watchdog')
+    assert code == 1 and 'database or disk is full' in err
+    assert [call['stdin'].split(' Make room')[0] for call in tg_calls(tmp_path)] == [
+        'Hive watchdog: the disk is filling up: / has 2047 MiB free (2048 at least).']
+
+
+def test_a_low_disk_is_told_again_only_after_its_cooldown(hive, disk, tmp_path, capsys):
+    disk['root'] = 0
+    for at, calls in ((START, 1), (START + 21599, 1), (START + 21600, 2)):
+        hive.now[0] = at
+        assert cli(capsys, 'watchdog')[0] == 0
+        assert len(tg_calls(tmp_path)) == calls
+
+
+def test_each_file_system_is_told_once_and_by_its_own_path(hive, disk, tmp_path, capsys):
+    home = str(tmp_path / 'home')
+    disk[home] = 100
+    assert cli(capsys, 'watchdog')[0] == 0
+    disk['root'] = 1000
+    assert cli(capsys, 'watchdog')[0] == 0
+    assert [call['stdin'].split(' (')[0] for call in tg_calls(tmp_path)] == [
+        f'Hive watchdog: the disk is filling up: {home} has 100 MiB free',
+        'Hive watchdog: the disk is filling up: / has 1000 MiB free']
+
+
+def test_a_disk_notice_that_fails_ends_the_run_with_1_and_is_tried_by_the_next(hive, disk, tmp_path, capsys):
+    disk['root'] = 0
+    tg_answers(tmp_path, 1)
+    code, out, err = cli(capsys, 'watchdog')
+    assert code == 1 and err.startswith('hive: watchdog: disk_free: paseka-tg notify: exit 1')
+    assert json.loads(out)['fired'] == []
+    assert cli(capsys, 'watchdog')[0] == 0
+    assert cli(capsys, 'watchdog')[0] == 0
+    assert len(tg_calls(tmp_path)) == 2
+
+
 @pytest.mark.parametrize('table,error', [
+    ({'disk_free_mb': 0}, 'config: watchdog.disk_free_mb must be a positive number, got 0$'),
     ({'stall_s': 0}, 'config: watchdog.stall_s must be a positive number, got 0$'),
     ({'nudge_repeats': 2.5}, 'config: watchdog.nudge_repeats must be a positive integer, got 2.5$'),
     ({'qb_usage_pct': 101}, r'config: watchdog.qb_usage_pct must be a number in \(0, 100\], got 101$'),

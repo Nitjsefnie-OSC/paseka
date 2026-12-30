@@ -90,6 +90,8 @@ last alert.
 | `wait_on_finished` (row added 2026-12-30) | a head's command has waited `finished_wait_s` on a pull request or workflow run finished for as long, and names none that is pending or could not be looked up | `finished_wait_s` (600), `gh_command` (`gh`) | `wait_on_finished:<card>:pr:<n>` or `:run:<id>` | 3600 s |
 | `wait_nudge_repeat` | a running card has `nudge_repeats` or more `wait_nudge` events in a row on one pid; one or two, or nudges alternating between pids, are no streak; the command still runs, so nudges of a turn, which name no pid, and of a command that ended are none either (2026-12-30) | `nudge_repeats` (3) | `wait_nudge_repeat:<card>:<pid>` | none: once per card and pid |
 
+| `disk_free` (row added 2026-12-30) | the file system of `/`, `/var`, the home or the store's directory has less than `disk_free_mb` MiB left; no alert record, see the amendment below | `disk_free_mb` (2048, above `[resources] min_free_mb`, below which no head starts) | the file system | 21600 s |
+
 The outside sources are commands the config names, so no host, unit or path is in code:
 
 - `escalations_command` prints a JSON list of `{"id": string, "created_at": unix seconds, "read":
@@ -177,3 +179,16 @@ after the steps of `docs/dev/runbooks/mvp-pilot-cutover.md` part 7.
   them keeps those two off.
 - The new kinds reach the secretary only after the switch to the `ulei` adapter; before it, the
   owner still gets every reminder and alert from the fallback.
+
+## Amendment of 2026-12-30: a disk that fills up is told without the store
+
+Issue #1510. On a full disk neither the store nor the owner inbox takes a write, so an alert record
+(section 5) could never tell of it. `disk_free` is therefore checked before the run opens the store,
+and its text goes to the owner at once through `paseka-tg notify`, one message for all file systems
+that are low. The time of the last notice is the age of a mark per file system in the unit's runtime
+directory (`RuntimeDirectory=paseka-hive-watchdog`, kept between runs), a tmpfs. A notice that is not
+sent leaves no mark and ends the run with exit 1, so the next run tries again and the unit's
+`OnFailure=` alert starts; the other conditions are still checked. The secretary gets no event.
+
+The unit hides `/tmp` and `/var/tmp` (ADR-0042 section 8), so the check cannot see one that is a file
+system of its own.

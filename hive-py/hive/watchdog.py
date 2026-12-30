@@ -2,10 +2,13 @@
 store, qb's weekly limits and the two outside sources [watchdog] names, calls no model and is quiet while the hive is
 healthy. Each condition that holds and is past its cooldown becomes one alert: a reminder card of the actor `watchdog`,
 due at once as a `watchdog_alert` event. An alert nobody claims or whose claim falls silent is sent as it is through
-`paseka-tg notify` by this run's fallback or by the dispatcher's, as a reminder is (hive/reminder.py)."""
+`paseka-tg notify` by this run's fallback or by the dispatcher's, as a reminder is (hive/reminder.py).
+`disk_free` is the one condition outside the store, which a full disk closes: the run sends it at once, before it opens
+the store."""
 import contextlib
 import fcntl
 import json
+import os
 import re
 import subprocess
 import time
@@ -22,15 +25,16 @@ CONDITIONS = ('queue_stalled', 'vendor_cooldown', 'vendor_auth', 'qb_limit', 'se
 ONCE = 'wait_nudge_repeat'
 COOLDOWNS = {'queue_stalled': 3600, 'vendor_cooldown': 3600, 'vendor_auth': 3600, 'qb_limit': 21600,
              'series_superseded': 86400, 'escalation_unread': 86400, 'bridge_token_refused': 3600,
-             'model_changed': 21600, 'wait_on_finished': 3600}
+             'model_changed': 21600, 'wait_on_finished': 3600, 'disk_free': 21600}
 DEFAULTS = {'stall_s': 900, 'qb_usage_pct': 90, 'superseded_runs': 3, 'escalation_age_s': 1800,
             'bridge_pattern': 'token refresh refused', 'bridge_window_s': 600, 'journal_command': ['journalctl', '--user'],
             'nudge_repeats': 3, 'command_timeout_s': 30, 'lock_wait_s': 150, 'finished_wait_s': 600,
-            'gh_command': ['gh']}
+            'gh_command': ['gh'], 'disk_free_mb': 2048}
 # Without these a condition is not checked: qb_providers (all providers qb reports), escalations_command
 # (escalation_unread) and bridge_unit (bridge_token_refused).
 OPTIONAL = ('qb_providers', 'escalations_command', 'bridge_unit')
-NUMBERS = ('stall_s', 'escalation_age_s', 'bridge_window_s', 'command_timeout_s', 'lock_wait_s', 'finished_wait_s')
+NUMBERS = ('stall_s', 'escalation_age_s', 'bridge_window_s', 'command_timeout_s', 'lock_wait_s', 'finished_wait_s',
+           'disk_free_mb')
 EXCERPT_CHARS = 300   # the failure a vendor_auth alert quotes
 COMMAND_CHARS = 200   # the waiting command a wait_on_finished alert quotes
 AUTH_RUNS = heads.AUTH_RUNS
@@ -98,6 +102,43 @@ def config(cfg):
     if not isinstance(providers, list) or not all(isinstance(p, str) and p for p in providers):
         raise ValueError(f'config: watchdog.qb_providers must be a list of provider names, got {providers!r}')
     return out
+
+
+def disk_free(cfg):
+    """Tell the owner through `paseka-tg notify` of each file system of `/`, `/var`, the home and the store's directory
+    with less than disk_free_mb left, unless it was told within its cooldown: the age of its mark in the unit's runtime
+    directory, a tmpfs (the store's directory in a run by hand). Returns the errors; an unsent notice leaves no mark, so
+    the next run tries again."""
+    section, store_dir = cfg['watchdog'], Path(cfg['db']).parent
+    marks = Path(os.environ.get('RUNTIME_DIRECTORY') or store_dir)
+    now, low, seen, errors = time.time(), [], set(), []
+    for path in ('/', '/var', Path.home(), store_dir):
+        try:
+            device, fs = os.stat(path).st_dev, os.statvfs(path)
+        except FileNotFoundError:   # no store yet
+            continue
+        except OSError as e:
+            errors.append(f'disk_free: {e}')
+            continue
+        free = fs.f_bavail * fs.f_frsize // 1024 ** 2
+        if device in seen or free >= section['disk_free_mb']:
+            continue
+        seen.add(device)
+        mark = marks / f'disk_free.{device}'
+        if not mark.exists() or now - mark.stat().st_mtime >= section['cooldown_s']['disk_free']:
+            low.append((mark, f'{path} has {free} MiB free'))
+    if not low:
+        return errors
+    try:
+        reminder.notify(cfg['reminders'], f"Hive watchdog: the disk is filling up: {', '.join(t for _, t in low)} "
+                        f"({section['disk_free_mb']} at least). Make room: a full disk stops the hive, the owner inbox "
+                        'and the backup.')
+        for mark, _ in low:
+            mark.touch()
+            os.utime(mark, (now, now))
+    except (reminder.SendFailed, OSError) as e:
+        errors.append(f'disk_free: {e}')
+    return errors
 
 
 def minutes(seconds):
