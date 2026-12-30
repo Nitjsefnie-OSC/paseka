@@ -175,15 +175,16 @@ the account's linger on and its manager up, every file of its home its own
 with the installer's modes, its user units without the engine's, the clients' drop-ins
 ``90-system-engine.conf``, ``paseka-backup``'s among them, with the bytes of
 ``client-no-userns.conf``, the gateway with the kept credential, and the engine's system units with ``--sandbox`` (ADR-0117): its drop-in 05, the
-drop-in of ``--deny`` and without 40, accepted by ``systemd-analyze verify``; none of the
+drop-in of ``--deny`` and without 40, accepted by ``systemd-analyze verify``, and the engine answering
+``paseka status`` under them; none of the
 bootstrap's system unit files and drop-ins a link or naming an ``Alias=`` and no service of the
 system manager inactive or failed with a main process, which keeps its reloads safe under a live
 sshd; a tool of plugin ``nutrition`` answering a call made inside the sandboxed engine's mount
 namespace with the bearer file its ``paseka.toml`` names; ``paseka doctor`` exiting 0, as it does after profile full moved to minimal, with the sockets
-of the garden and the archive named as off; the system engine stopped giving ``paseka doctor``'s ``FAIL
+of the garden and the archive named as off; the system engine stopped, inactive and not failed, giving ``paseka doctor``'s ``FAIL
 units`` naming ``system paseka-engine.service`` and its ``journalctl -u``, and a socket file nobody
-listens on at ``engine.c6_socket`` its ``FAIL sockets`` with ``Connection refused``; an idempotent
-rerun naming profile ``system``; an uninstall removing the system units, qb, the
+listens on at ``engine.c6_socket`` its ``FAIL sockets`` with ``Connection refused``, and the engine
+answering again after its start; an idempotent rerun naming profile ``system``; an uninstall removing the system units, qb, the
 usage ledger's directory, the account install and the linger it turned on while keeping the
 account, its home, ``paseka.toml``, the token, the state and the qb credentials; a second
 uninstall doing nothing. Then, on a second
@@ -3600,6 +3601,21 @@ def run_root(release: Path, work: Path, qb: Path) -> bool:
                 "credential and "
                 f"{ACCOUNT} kept and named")
 
+    def engine_answers(when: str) -> str:
+        """The owner session's line of ``paseka status``, for which the system engine answers a C6
+        request, once the unit is active; a Failure after 20 s."""
+        _, home = account()
+        for _ in range(40):
+            state = sudo("systemctl", "is-active", "paseka-engine.service").stdout.strip()
+            lines = as_account(f"{home}/.local/bin/paseka", "status").stdout.splitlines()
+            session = [x for x in lines if x.startswith("session: ") and not x.startswith("session: unknown")]
+            if state == "active" and session:
+                return session[0]
+            time.sleep(0.5)
+        said = sudo("journalctl", "--no-pager", "-o", "cat", "-n", "12", "-u", "paseka-engine.service")
+        raise Failure(f"{when} the system paseka-engine.service is {state} and paseka status says {lines}; "
+                      f"journal: {' | '.join(said.stdout.splitlines())}")
+
     def system() -> str:
         # As on a new account: the plugins' host writes its bearer file during this install.
         sudo("rm", "-f", f"{account()[1]}/.local/state/paseka/plugins/mcp.env")
@@ -3668,6 +3684,7 @@ def run_root(release: Path, work: Path, qb: Path) -> bool:
                                  capture_output=True, text=True, check=False, timeout=30)
         if enabled.stdout.strip() != "enabled":
             raise Failure(f"the system paseka-engine.service is {enabled.stdout.strip()}")
+        session = engine_answers("after the install")
         found.update(installed_files())
         return (f"from a pipe, --profile system on {ACCOUNT} (uid {uid}): bot_name Buzz of --bot-name, linger on, "
                 f"user@{uid}.service active, {len(listed)} entries of the home its own, binaries "
@@ -3676,7 +3693,7 @@ def run_root(release: Path, work: Path, qb: Path) -> bool:
                 f"{CLIENT_SOURCE.name}; paseka.toml, the token and the qb files 0600; user "
                 f"units {dict(zip(MINIMAL, units))}, qb-gateway.service active with the kept "
                 f"credential; system units with drop-ins {dropins} accepted by systemd-analyze "
-                "verify, paseka-engine.service enabled")
+                f"verify, paseka-engine.service enabled and answering: {session}")
 
     def reloads() -> str:
         """What keeps the system manager's daemon-reloads safe under a live sshd: no unit file or
@@ -3762,7 +3779,7 @@ def run_root(release: Path, work: Path, qb: Path) -> bool:
     def system_doctor() -> str:
         """The install healthy: doctor exits 0. The system engine stopped: doctor fails the units check naming it as a system unit
         with its system journal; a socket file at engine.c6_socket that nobody listens on fails
-        the sockets check; the engine is started again after."""
+        the sockets check; the engine started again after answers."""
         _, home = account()
         c6 = tomllib.loads(root_read(f"{home}/.config/paseka/paseka.toml"))["engine"]["c6_socket"]
         paseka = f"{home}/.local/bin/paseka"
@@ -3773,7 +3790,7 @@ def run_root(release: Path, work: Path, qb: Path) -> bool:
             done = as_account(paseka, "doctor")
             units = [x for x in done.stdout.splitlines() if x.startswith(("ok units:", "FAIL units:"))]
             if done.returncode != 1 or not units or \
-                    not re.search(r"^FAIL units: .*system paseka-engine\.service \((inactive|failed)\)",
+                    not re.search(r"^FAIL units: .*system paseka-engine\.service \(inactive\)",
                                   units[0]) or \
                     "journalctl -u paseka-engine.service" not in units[0]:
                 raise Failure(f"with the system engine stopped paseka doctor exited {done.returncode} "
@@ -3791,9 +3808,11 @@ def run_root(release: Path, work: Path, qb: Path) -> bool:
                               f"{stale.returncode} with {stale.stdout.splitlines()}")
         finally:
             as_account("rm", "-f", c6)
-            sudo("systemctl", "start", "paseka-engine.service")
+            started = sudo("systemctl", "start", "paseka-engine.service")
+        ok(started)
+        session = engine_answers("started again")
         return (f"exit 0: {healthy}; the system engine stopped: {units[0]}; a socket file left at {c6}: {sockets[0]}; "
-                "the engine started again")
+                f"the engine started again and answering: {session}")
 
     def again() -> str:
         done = sudo("sh", str(SCRIPT), "--user", ACCOUNT, "--release-dir", str(release))
