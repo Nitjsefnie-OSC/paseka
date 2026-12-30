@@ -3400,6 +3400,19 @@ root_main() {
   cat "$work/account.out"
 
   if [ "$profile" = system ]; then
+    # The plugins' host writes its bearer file at its first start, and drop-in 20 shows the
+    # engine only a file that is there when the engine starts.
+    mcp_env=$home/.local/state/paseka/plugins/mcp.env
+    if [ -e "$dropdir/20-home-allowlist.conf" ]; then
+      tries=0
+      while [ ! -s "$mcp_env" ] && [ "$tries" -lt 10 ]; do
+        sleep 1
+        tries=$((tries + 1))
+      done
+      if [ ! -s "$mcp_env" ]; then
+        echo "paseka-plugins.service has not written $mcp_env: the engine has no plugin tools until systemctl restart paseka-engine.service after it has"
+      fi
+    fi
     if ! systemctl is-enabled --quiet paseka-engine.service < /dev/null; then
       reason=$(systemctl enable --now paseka-engine.service 2>&1 < /dev/null) ||
         fail system "systemctl enable --now paseka-engine.service: $reason"

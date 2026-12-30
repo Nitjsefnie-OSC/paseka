@@ -178,7 +178,8 @@ with the installer's modes, its user units without the engine's, the clients' dr
 drop-in of ``--deny`` and without 40, accepted by ``systemd-analyze verify``; none of the
 bootstrap's system unit files and drop-ins a link or naming an ``Alias=`` and no service of the
 system manager inactive or failed with a main process, which keeps its reloads safe under a live
-sshd; ``paseka doctor`` exiting 0, as it does after profile full moved to minimal, with the sockets
+sshd; a tool of plugin ``nutrition`` answering a call made inside the sandboxed engine's mount
+namespace with the bearer file its ``paseka.toml`` names; ``paseka doctor`` exiting 0, as it does after profile full moved to minimal, with the sockets
 of the garden and the archive named as off; the system engine stopped giving ``paseka doctor``'s ``FAIL
 units`` naming ``system paseka-engine.service`` and its ``journalctl -u``, and a socket file nobody
 listens on at ``engine.c6_socket`` its ``FAIL sockets`` with ``Connection refused``; an idempotent
@@ -2483,6 +2484,26 @@ print(body.decode(errors="replace"))
 """
 
 
+# One call of the tool argv[2] with the arguments argv[3] on the MCP server argv[1] of paseka.toml
+# argv[4], with the bearer of the env_file it names, as the engine sends it; prints the tool's result.
+MCP_CALL = """
+import json, sys, tomllib, urllib.request
+with open(sys.argv[4], "rb") as f:
+    server = tomllib.load(f)["engine"]["mcp"][sys.argv[1]]
+with open(server["env_file"], encoding="utf-8") as f:
+    headers = dict([f.read().strip().split("=", 1)])
+headers |= {"Content-Type": "application/json", "Accept": "application/json, text/event-stream"}
+def post(message):
+    request = urllib.request.Request(server["url"], json.dumps({"jsonrpc": "2.0", **message}).encode(), headers)
+    with urllib.request.urlopen(request, timeout=30) as answer:
+        return answer.headers.get("Mcp-Session-Id"), json.loads(answer.read() or b"{}")
+headers["Mcp-Session-Id"] = post({"id": 1, "method": "initialize", "params": {
+    "protocolVersion": "2025-11-25", "capabilities": {}}})[0]
+print(json.dumps(post({"id": 2, "method": "tools/call", "params": {
+    "name": sys.argv[2], "arguments": json.loads(sys.argv[3])}})[1]["result"]))
+"""
+
+
 def run_root(release: Path, work: Path, qb: Path) -> bool:
     work.mkdir(parents=True, exist_ok=True)
     for name in (ACCOUNT, CHATGPT_ACCOUNT):
@@ -3580,6 +3601,8 @@ def run_root(release: Path, work: Path, qb: Path) -> bool:
                 f"{ACCOUNT} kept and named")
 
     def system() -> str:
+        # As on a new account: the plugins' host writes its bearer file during this install.
+        sudo("rm", "-f", f"{account()[1]}/.local/state/paseka/plugins/mcp.env")
         done = sudo("sh", "-s", "--", "--user", ACCOUNT, "--profile", "system", "--sandbox", "--deny", DENY,
                     *github, *answers, stdin=SCRIPT.read_bytes(), cwd=cwd)
         ok(done)
@@ -3712,6 +3735,29 @@ def run_root(release: Path, work: Path, qb: Path) -> bool:
         if active != ["inactive", "inactive"]:
             raise Failure(f"profile minimal left the garden and the archive {active}")
         return f"exit 0 after profile full: {healthy_doctor('after the move to profile minimal')}"
+
+    def system_plugin() -> str:
+        """A tool of plugin nutrition called from inside the mount namespace of the sandboxed
+        engine, with its paseka.toml and the env_file that one names; the plugin off again after."""
+        uid, home = account()
+        gid = pwd.getpwnam(ACCOUNT).pw_gid
+        pid = subprocess.run(["systemctl", "show", "--property=MainPID", "--value", "paseka-engine.service"],
+                             capture_output=True, text=True, check=True, timeout=30).stdout.strip()
+        if pid == "0":
+            raise Failure("the system paseka-engine.service has no main process")
+        paseka = f"{home}/.local/bin/paseka"
+        ok(as_account(paseka, "plugin", "enable", "nutrition"))
+        try:
+            done = sudo("nsenter", f"--target={pid}", "--mount", f"--setuid={uid}", f"--setgid={gid}", "--wdns=/",
+                        "python3", "-c", MCP_CALL, "plugins", "nutrition_find", '{"query": "synthetic"}',
+                        f"{home}/.config/paseka/paseka.toml")
+            if done.returncode != 0 or json.loads(done.stdout).get("isError") is not False:
+                raise Failure(f"nutrition_find in the engine's namespace: exit {done.returncode} "
+                              f"{done.stdout.strip()[-300:]} {done.stderr.strip()[-300:]}")
+        finally:
+            ok(as_account(paseka, "plugin", "disable", "nutrition"))
+        return ("nutrition_find answered with the bearer file the sandboxed engine sees, written "
+                "during the install")
 
     def system_doctor() -> str:
         """The install healthy: doctor exits 0. The system engine stopped: doctor fails the units check naming it as a system unit
@@ -4119,6 +4165,7 @@ def run_root(release: Path, work: Path, qb: Path) -> bool:
         if results[-1] and notices.check(system_fold, "profile system", system):
             results += [
                 notices.check(system_fold, "the system manager's reloads under sshd", reloads),
+                notices.check(system_fold, "a plugin's tool from the sandboxed engine", system_plugin),
                 notices.check(system_fold, "paseka doctor of the system engine", system_doctor),
                 notices.check(system_fold, "idempotent", again),
                 notices.check(system_fold, "uninstall", uninstall),
