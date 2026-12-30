@@ -646,13 +646,11 @@ impl Applied {
                 Did::of(c7::ReconcileApplied::NotApplied, None)
             }
             c7::ReconcileRelation::Supersedes => {
-                let ahead = ahead(fact, &hint);
                 if supersedes(fact, &hint)
-                    || (ahead && replans(edge.store(), fact, &hint)?)
+                    || (ahead(fact, &hint) && replans(edge.store(), fact, &hint)?)
                     || (self.rests == Rests::Sources && said_later(fact, &hint))
                 {
-                    // Nothing it says ever held, so no part of it stays believed.
-                    edge.retract(&hint_id, id, !ahead, now)?;
+                    edge.retract(&hint_id, id, true, now)?;
                     let pinned = edge.carry_pin(&hint_id, id)?;
                     self.superseded = true;
                     Did::of(c7::ReconcileApplied::Superseded, None).pinned(pinned)
@@ -691,7 +689,7 @@ fn supersedes(new: &Fact, old: &Fact) -> bool {
 
 /// Whether `old` begins after `new` does and was still ahead when `new` was told: a plan that `new`
 /// moves to an earlier day or cancels.
-fn ahead(new: &Fact, old: &Fact) -> bool {
+pub(crate) fn ahead(new: &Fact, old: &Fact) -> bool {
     old.valid_from > new.valid_from.max(new.provenance.observed_at)
 }
 

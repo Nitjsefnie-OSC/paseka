@@ -13,6 +13,7 @@ use rusqlite::{OptionalExtension, params};
 
 use crate::api::as_f64;
 use crate::identifiers::{self, Identifier};
+use crate::judge::ahead;
 use crate::model::{
     Attrs, Entity, EntityId, EntityKind, Fact, FactId, Provenance, Sensitivity, SourceKind, Ttl,
     TtlKind, UnixTime,
@@ -1295,7 +1296,8 @@ impl<'a> Edge<'a> {
     }
 
     /// Retracts `old`, while it is current, at `now` in favour of `by`; with `keep_outside` it
-    /// stays believed outside the valid interval of `by`, unless both are birth dates.
+    /// stays believed outside the valid interval of `by`, unless both are birth dates or `old` was
+    /// still ahead when `by` was told: then nothing it says ever held.
     pub(crate) fn retract(
         &mut self,
         old: &FactId,
@@ -1307,14 +1309,13 @@ impl<'a> Edge<'a> {
             return Ok(());
         };
         let keep = match self.store.fact(by)? {
-            Some(by) if keep_outside && !both_births(&old, &by) => kept_slices(
-                &old,
-                Span {
+            Some(by) if keep_outside && !both_births(&old, &by) && !ahead(&by, &old) => {
+                let span = Span {
                     from: by.valid_from,
                     to: by.valid_to,
-                },
-                false,
-            ),
+                };
+                kept_slices(&old, span, false)
+            }
             _ => Vec::new(),
         };
         self.store.supersede_by(&old.id, now, by, &keep)?;

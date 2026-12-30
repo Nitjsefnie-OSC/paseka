@@ -300,8 +300,8 @@ the 20th, or cancelled today, both facts stayed current.
   has stated the hint again since. A hint that had begun when the new fact was told keeps the old
   rule: a fact about the past, told today, retires nothing current.
 - **What stays.** Such a hint never held, so it is retracted whole: no part of it stays believed
-  outside the valid interval of the new fact, also when that one ends before the hint's day. The undo
-  writes it back whole.
+  outside the valid interval of the new fact, also when that one ends before the hint's day, and also
+  when the owner accepts the new fact on a contradiction. The undo writes it back whole.
 
 **What it adds to the judge's work**, counted on the synthetic set of the selection eval with every
 fifth earlier fact beginning a month ahead (`crates/garden/tests/reconcile_eval.rs`, 419 new facts,
