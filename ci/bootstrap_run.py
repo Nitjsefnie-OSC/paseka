@@ -3893,27 +3893,55 @@ def run_root(release: Path, work: Path, qb: Path) -> bool:
         return "a rerun without answers from --release-dir: no file written, no systemctl call, says so"
 
     def resumed() -> str:
-        """qbd.service of an earlier release, and a drop-in that keeps qbd from starting: the run
-        that replaces the unit fails at qbd's restart. The same command again finds every file as it
-        should be, and restarts qbd, the gateway and the system engine all the same."""
-        unit, dropin = SYSTEM_DIR / "qbd.service", "/run/systemd/system/qbd.service.d/fail.conf"
+        """qbd.service of an earlier release, the account out of the group qb-clients, and a drop-in
+        that keeps qbd from starting: the run that replaces the unit fails at qbd's restart. The same
+        command again finds every file as it should be, restarts the account's manager for the group
+        and fails at the engine's restart. The third restarts qbd, the gateway and the system engine
+        all the same, and the manager not again."""
+        uid, _ = account()
+        unit = SYSTEM_DIR / "qbd.service"
         pending = f"/var/lib/paseka/bootstrap.{ACCOUNT}.pending"
         args = ("sh", str(SCRIPT), "--user", ACCOUNT, "--release-dir", str(release))
         now = unit.read_bytes()
+
+        def manager() -> str:
+            shown = sudo("systemctl", "show", "--property=InvocationID", "--value", f"user@{uid}.service")
+            ok(shown)
+            return shown.stdout.strip()
+
+        def fails_at(service: str, call: str, marker: str) -> None:
+            """A run while SERVICE cannot start: it fails at CALL and leaves MARKER in the pending file."""
+            dropin = f"/run/systemd/system/{service}.d/fail.conf"
+            ok(sudo("install", "-D", "-m", "0644", "/dev/stdin", dropin,
+                    stdin=b"[Service]\nExecStartPre=/bin/false\n"))
+            try:
+                failed = sudo(*args)
+            finally:
+                sudo("rm", "-r", "-f", str(Path(dropin).parent))
+                sudo("systemctl", "daemon-reload")
+                sudo("systemctl", "reset-failed", service)
+            if failed.returncode != 1 or call not in failed.stderr:
+                raise Failure(f"want exit 1 at {call!r}, got {failed.returncode}: {failed.stderr!r}")
+            left = sudo("cat", pending)
+            if left.returncode != 0 or left.stdout != marker:
+                raise Failure(f"the run that failed at {call!r} left {left.stdout!r} in {pending}, "
+                              f"want {marker!r}: {left.stderr!r}")
+
         ok(sudo("systemctl", "start", "qbd.service"))
         ok(sudo("tee", str(unit), stdin=now + b"# of an earlier release\n"))
-        ok(sudo("install", "-D", "-m", "0644", "/dev/stdin", dropin, stdin=b"[Service]\nExecStartPre=/bin/false\n"))
-        try:
-            failed = sudo(*args)
-        finally:
-            sudo("rm", "-r", "-f", str(Path(dropin).parent))
-            sudo("systemctl", "daemon-reload")
-        if failed.returncode != 1 or "systemctl try-restart qbd.service" not in failed.stderr:
-            raise Failure(f"want exit 1 at qbd's restart, got {failed.returncode}: {failed.stderr!r}")
-        if unit.read_bytes() != now or sudo("test", "-e", pending).returncode != 0:
-            raise Failure(f"the failed run did not replace {unit} or left no {pending}")
+        ok(sudo("gpasswd", "-d", ACCOUNT, QB_GROUP))
+        first = manager()
+        fails_at("qbd.service", "systemctl try-restart qbd.service", "regroup\n")
+        if unit.read_bytes() != now or manager() != first:
+            raise Failure(f"the failed run did not replace {unit} or restarted user@{uid}.service")
+        fails_at("paseka-engine.service", "systemctl restart paseka-qb-proxy.socket paseka-engine.service", "")
+        second = manager()
+        if second == first:
+            raise Failure(f"the run after the failed one did not restart user@{uid}.service")
         done = sudo(*args)
         ok(done)
+        if manager() != second:
+            raise Failure(f"the third run restarted user@{uid}.service again: {done.stdout[-1500:]}")
         for call in ("restarted qbd.service", f"restarted qb-gateway.service of {ACCOUNT}",
                      "restarted paseka-qb-proxy.socket paseka-engine.service"):
             if call not in done.stdout:
@@ -3921,7 +3949,8 @@ def run_root(release: Path, work: Path, qb: Path) -> bool:
         if sudo("test", "-e", pending).returncode == 0:
             raise Failure(f"{pending} is left")
         found.update(installed_files())
-        return f"qbd's failed restart leaves {pending}; the next run restarts qbd, the gateway and the engine; then: {again()}"
+        return (f"qbd's failed restart leaves {pending}; the next run restarts user@{uid}.service and fails at the "
+                f"engine; the one after it restarts qbd, the gateway and the engine only; then: {again()}")
 
     def uninstall() -> str:
         uid, home = account()
