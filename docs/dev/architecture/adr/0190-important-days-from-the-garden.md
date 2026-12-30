@@ -73,12 +73,19 @@ garden (a plugin's `rights.garden` names only the fact kinds it may propose).
 
 ## Amendment of 2026-12-30: a moved event leaves its old day
 
-Issue #1286. When the night's judge finds that one fact supersedes another, the garden keeps the
-earlier one, current, for the time outside the later one (ADR-0096). Of a fair moved from the 20th
-to the 27th that left a current fact on the 20th, and the calendar listed both days. `dated` now
-leaves out such a part when the fact that superseded it names a day ahead of it itself, by the rule
-of section 1: the event has moved. A later fact that only tells what happened takes no day away.
+Issue #1286. When one fact supersedes another, by the night's judge (ADR-0096) or at intake because
+both have the same text with another end, the garden keeps the earlier one, current, for the time outside the later
+one. Of a fair moved from the 20th to the 27th that left a current fact on the 20th, and the
+calendar listed both days. `dated` now leaves out such a part when the fact that superseded it names
+a day ahead of it itself, by the rule of section 1: the event has moved. The part stays when
+
+- the later fact only tells what happened;
+- the later fact was told once the part's day was over: the event happens again;
+- a source stated the part again after the later fact was told: the event was moved back.
+
 Nothing is stored for it: the part's id and its time of record say what it was cut from, so events
 moved before this change leave their old day too. An undo of the judge's change lists the old day
 again. An event moved to an earlier day keeps both: the judge's hints are the facts that hold on the
-new day (ADR-0096 section 1), and the old one does not yet.
+new day (ADR-0096 section 1), and the old one does not yet. A trip of several days about which a
+later fact tells a change from its third day on ("from the 7th in another hotel") reads as a moved
+one: when the judge answers `supersedes`, the trip leaves its first day.

@@ -3392,7 +3392,7 @@
     },
     "DatedItem": {
       "type": "object",
-      "description": "One fact on one day: of an event, the day of its `valid_from`; of a birthday, each anniversary in the range. A secret, superseded, expired or merged-away fact is never listed, and an entity's event is listed once a day, by its earliest fact.",
+      "description": "One fact on one day: of an event, the day of its `valid_from`; of a birthday, each anniversary in the range. A secret, superseded, expired or merged-away fact is never listed, nor the old day of an event that was moved, and an entity's event is listed once a day, by its earliest fact.",
       "properties": {
         "day": {
           "type": "string",

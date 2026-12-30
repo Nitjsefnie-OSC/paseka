@@ -12,6 +12,7 @@
 
 use rusqlite::params;
 
+use crate::edge::{EdgeError, stated_at};
 use crate::model::{Fact, FactId, UnixTime};
 use crate::store::{JUDGED, Store, StoreError};
 use crate::wire::c7;
@@ -138,7 +139,7 @@ pub fn dated(
     first: i64,
     last: i64,
     now: UnixTime,
-) -> Result<c7::DatedResponse, StoreError> {
+) -> Result<c7::DatedResponse, EdgeError> {
     let mut items: Vec<(i64, u8, c7::DatedItem)> = Vec::new();
     let events = rows(
         store,
@@ -212,19 +213,30 @@ fn ahead(f: &Fact) -> bool {
 
 /// Whether the fact `id` is a part a supersede kept of an event's day ([`Store::supersede_by`])
 /// in favour of a fact that names another day ahead of it: the event was moved, so the old day is
-/// none of its days. A fact that only tells what happened moves nothing.
-fn moved(store: &Store, id: &str) -> Result<bool, StoreError> {
+/// none of its days. A fact that only tells what happened moves nothing, nor does one told once
+/// the day was over, of an event that happens again, or before a source last stated the part.
+fn moved(store: &Store, id: &str) -> Result<bool, EdgeError> {
     if !id.contains('~') {
         return Ok(false);
     }
-    let line = store.lineage(&FactId(id.to_owned()))?;
+    let id = FactId(id.to_owned());
+    let line = store.lineage(&id)?;
+    let Some(day) = line.first().map(|part| part.valid_from) else {
+        return Ok(false);
+    };
     for (copy, of) in line.iter().zip(line.iter().skip(1)) {
         // An undo writes its copy later than the supersede, and a merge names the copy itself.
         let Some(by) = of.superseded_by.as_ref().filter(|by| **by != copy.id) else {
             continue;
         };
-        if of.superseded_at == Some(copy.recorded_at) && store.fact(by)?.is_some_and(|f| ahead(&f))
-        {
+        if of.superseded_at != Some(copy.recorded_at) {
+            continue;
+        }
+        let Some(by) = store.fact(by)?.filter(ahead) else {
+            continue;
+        };
+        let told = by.provenance.observed_at;
+        if told < day + DAY && stated_at(store, &id)? <= told {
             return Ok(true);
         }
     }
