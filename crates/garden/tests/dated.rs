@@ -746,7 +746,8 @@ fn a_duplicate_verdict_on_another_day_leaves_both_days() {
     }
 }
 
-/// A fact that names no day begins when it was told, which is no other day of the event.
+/// A fact that names no day begins when it was told, or on the date it was told: neither is another
+/// day of the event.
 #[test]
 #[allow(clippy::cast_precision_loss)]
 fn a_duplicate_verdict_on_the_same_day_on_none_or_on_days_gone_merges() {
@@ -755,6 +756,7 @@ fn a_duplicate_verdict_on_the_same_day_on_none_or_on_days_gone_merges() {
     for (old, new, days) in [
         (day, day, vec!["2027-01-20"]),
         (day, None, vec!["2027-01-20"]),
+        (day, Some("2026-12-18"), vec!["2027-01-20"]),
         (None, day, vec![]),
         (Some("2026-12-12"), Some("2026-12-13"), vec!["2026-12-12"]),
     ] {
