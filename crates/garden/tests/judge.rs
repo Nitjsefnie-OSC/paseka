@@ -450,6 +450,94 @@ fn a_plan_gives_way_only_to_a_later_word_of_no_lower_rank() {
     }
 }
 
+/// Ada works from Riga since day -100. Porto, from day 10 to 20, told on day 2, leaves two parts of
+/// that. Lisbon, from day 5 to `end`, told on day 5, is a new fact with both as hints: its id and
+/// theirs, the later part last.
+fn riga_in_two_parts(g: &mut Garden, end: Option<i64>) -> (String, Vec<String>) {
+    let day = |n: i64| T0 + n * DAY;
+    let works = |place: &str, from, to: Option<i64>| {
+        let text = format!("Ada works from the {place} office.");
+        candidate(&text, c7::SourceKind::Owner, day(from), to.map(day))
+    };
+    let riga = accept(g, &works("Riga", -100, None), T0);
+    let porto = accept(g, &works("Porto", 10, Some(20)), day(2));
+    assert_eq!(hint(g, &porto, day(2)), std::slice::from_ref(&riga));
+    let judged = vec![verdict(&riga, c7::ReconcileRelation::Supersedes, "moved")];
+    done(g, vec![(porto, judged)], day(2));
+    let lisbon = accept(g, &works("Lisbon", 5, end), day(5));
+    let mut parts: Vec<_> = hint(g, &lisbon, day(5))
+        .into_iter()
+        .map(|id| g.store().fact(&FactId(id)).unwrap().unwrap())
+        .filter(|f| f.text.contains("Riga"))
+        .collect();
+    parts.sort_by_key(|f| f.valid_from);
+    let from: Vec<_> = parts.iter().map(|f| f.valid_from).collect();
+    assert_eq!(from, [day(-100), day(20)]);
+    (lisbon, parts.into_iter().map(|f| f.id.0).collect())
+}
+
+/// Whether Ada works from Riga on each of `days`, as known at the end of day 5.
+fn in_riga<const N: usize>(g: &Garden, days: [i64; N]) -> [bool; N] {
+    days.map(|n| {
+        let held = held(g, T0 + n * DAY, T0 + 6 * DAY);
+        held.iter().any(|text| text.contains("Riga"))
+    })
+}
+
+/// The part of a fact that begins later is no plan when the fact had begun: what it says after
+/// the end of the new one stays, and the part that holds now gives way.
+#[test]
+fn the_later_part_of_a_fact_that_had_begun_is_no_plan() {
+    use c7::ReconcileApplied::{NotApplied, Superseded};
+    for (end, later, riga) in [
+        (Some(15), NotApplied, [true, false, false, true, true]),
+        (Some(25), Superseded, [true, false, false, false, true]),
+        (None, Superseded, [true, false, false, false, false]),
+    ] {
+        for turned in [false, true] {
+            let mut g = lexical_garden(&[], &[]);
+            let (lisbon, parts) = riga_in_two_parts(&mut g, end);
+            let mut judged: Vec<_> = parts
+                .iter()
+                .map(|part| verdict(part, c7::ReconcileRelation::Supersedes, "moved"))
+                .collect();
+            if turned {
+                judged.reverse();
+            }
+            let items = done(&mut g, vec![(lisbon, judged)], T0 + 5 * DAY);
+            let applied = |part: &String| {
+                let mut outcomes = items[0].outcomes.iter();
+                outcomes.find(|o| o.hint == *part).unwrap().applied
+            };
+            assert_eq!(applied(&parts[0]), Superseded, "until {end:?}");
+            assert_eq!(applied(&parts[1]), later, "until {end:?}");
+            assert_eq!(in_riga(&g, [4, 7, 17, 22, 26]), riga, "until {end:?}");
+        }
+    }
+}
+
+/// The owner accepts Lisbon on a contradiction with the later part: it stays as it was, neither
+/// lost nor from the end of Lisbon on.
+#[test]
+fn accepting_a_fact_that_ends_before_a_part_leaves_the_part() {
+    let mut g = lexical_garden(&[], &[]);
+    let (lisbon, parts) = riga_in_two_parts(&mut g, Some(15));
+    let judged = vec![verdict(
+        &parts[1],
+        c7::ReconcileRelation::Contradiction,
+        "elsewhere",
+    )];
+    done(&mut g, vec![(lisbon, judged)], T0 + 5 * DAY);
+    let open = c7::DigestRequest { limit: None };
+    let item = g.garden_digest(&open).unwrap().items.remove(0);
+    let take: c7::ResolveRequest = serde_json::from_value(serde_json::json!({
+        "proposal_id": item.proposal_id, "action": "accept",
+    }))
+    .unwrap();
+    g.garden_resolve(&take, T0 + 5 * DAY + 1).unwrap();
+    assert_eq!(in_riga(&g, [17, 22]), [false, true]);
+}
+
 /// Vectors on a closed version that nobody current stands for: closed in favour of itself or
 /// of a version that is not current.
 fn orphan_vectors(g: &Garden) -> i64 {
