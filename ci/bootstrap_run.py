@@ -3930,6 +3930,9 @@ def run_root(release: Path, work: Path, qb: Path) -> bool:
         ok(sudo("systemctl", "start", "qbd.service"))
         ok(sudo("tee", str(unit), stdin=now + b"# of an earlier release\n"))
         ok(sudo("gpasswd", "-d", ACCOUNT, QB_GROUP))
+        # A GitHub runner gives every login its own XDG_RUNTIME_DIR: the sockets of this account's
+        # manager then ask the wrong manager and hold its restart up until it times out.
+        ok(sudo("sed", "-i", "/^XDG_RUNTIME_DIR=/d", "/etc/environment"))
         first = manager()
         fails_at("qbd.service", "systemctl try-restart qbd.service", "regroup\n")
         if unit.read_bytes() != now or manager() != first:
