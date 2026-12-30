@@ -335,9 +335,10 @@ schema the update changed, then installs the previous release. What was written 
 **The canary's night** (changed on 2026-12-30, issue #1295). GitHub starts the scheduled nightly three
 to five hours late, after the canary's 04:00. The run now waits for tonight's nightly for up to 3.5
 hours when `main` has something newer than the newest release, and the report says when it did not
-come. The unit's limit is 12 hours, above the limits of the script's steps together, so systemd does
+come. The unit's limit is 13 hours, above the limits of the script's steps together, so systemd does
 not cut a rollback; a run that is stopped all the same leaves its report. A report that has not gone
-out is kept until it has, not overwritten by the next night's.
+out is kept until it has, not overwritten by the next night's, and the morning report waits for a
+run that is still going.
 
 ## Amendment 2026-12-13: the bot pushes with the org's GitHub App
 

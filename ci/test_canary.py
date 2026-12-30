@@ -11,9 +11,11 @@ import os
 import re
 import shutil
 import signal
+import socket
 import sqlite3
 import subprocess
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -145,10 +147,50 @@ class Limits(unittest.TestCase):
     def test_the_unit_outlasts_the_limits_of_the_steps(self):
         unit = (SCRIPT.parent / "paseka-canary.service").read_text()
         limit = int(re.search(r"^TimeoutStartSec=(\d+)h$", unit, re.MULTILINE)[1]) * 3600
-        steps = (canary.DEFAULTS["nightly_wait"] + canary.BACKUP_SECONDS + canary.RESTORE_SECONDS
+        steps = (canary.DEFAULTS["nightly_wait"] + canary.BACKUP_SECONDS + 3 * canary.RESTIC_SECONDS
+                 + canary.RESTORE_SECONDS
                  + 2 * (canary.BOOTSTRAP_SECONDS + canary.STOP_SECONDS + canary.START_SECONDS
                         + canary.DEFAULTS["doctor_wait"] + canary.DOCTOR_SECONDS))
         self.assertGreater(limit, steps)
+
+
+class Snapshot(unittest.TestCase):
+    BACKUP = {"host": "h", "repositories": {"local": "repo"}}
+
+    def take(self, made: list, under_way: bool = False) -> tuple[dict, int]:
+        """``take_snapshot`` where the n-th start of the backup makes the snapshot ``made[n]``: its
+        age in seconds, None for no snapshot. Its result, and how often the backup was started."""
+        now = [1_000_000.0]
+        starts, snaps = [], [{"id": "old", "short_id": "old", "time": now[0] - 86400}]
+
+        def systemctl(verb, *args, **kwargs):
+            if verb == "start":
+                now[0] += 100
+                age = made[len(starts)]
+                starts.append(args)
+                if age is not None:
+                    snaps.append({"id": f"s{len(starts)}", "short_id": f"s{len(starts)}", "time": now[0] - age})
+            return subprocess.CompletedProcess([], 0, "success\n", "")
+
+        def restic(backup, repository, *args):
+            return json.dumps([snaps[-1]]) if args[0] == "snapshots" else ""
+
+        with (mock.patch.object(canary, "systemctl", systemctl), mock.patch.object(canary, "restic", restic),
+              mock.patch.object(canary, "restic_time", float), mock.patch.object(canary, "log"),
+              mock.patch.object(canary.time, "time", lambda: now[0]),
+              mock.patch.object(canary, "units_in", lambda states: ["paseka-backup.service"] if under_way else [])):
+            return canary.take_snapshot(self.BACKUP, "local", "canary-x"), len(starts)
+
+    def test_only_a_snapshot_of_its_own_backup_run_counts(self):
+        self.assertEqual(self.take([99])[0]["id"], "s1")
+        # 101 s: just before the start, as the one of paseka-backup.timer during the wait.
+        for made in (101, 3600, None):
+            with self.subTest(made=made), self.assertRaisesRegex(canary.CanaryError, "it made none"):
+                self.take([made])
+
+    def test_a_backup_run_that_is_under_way_is_not_joined(self):
+        snap, starts = self.take([5000, 50], under_way=True)
+        self.assertEqual((snap["id"], starts), ("s2", 2))
 
 
 class Report(unittest.TestCase):
@@ -444,17 +486,57 @@ class Night(unittest.TestCase):
             code, report = self.night()
         self.assertEqual((code, report["outcome"], self.installs, self.calls("start")), (1, "failed", [], []))
 
-    def test_a_stop_ends_the_run_also_when_the_command_cannot_be_killed(self):
-        with mock.patch.object(canary.subprocess, "run") as command:
-            def refused(*args, **kwargs):
-                try:
-                    raise canary.Stopped
-                except canary.Stopped:
-                    raise PermissionError("root's") from None
+    def test_a_stop_does_not_wait_for_an_install_that_cannot_be_killed(self):
+        started, kill = self.home / "pid", subprocess.Popen.kill
+        installs: list[subprocess.Popen] = []
 
-            command.side_effect = refused
-            with self.assertRaises(canary.Stopped):
-                self.real_run(["sudo"], 1)
+        def install(config, tag, script):
+            return self.real_run(["sh", "-c", f"echo $$ > {started}.part; mv {started}.part {started}; exec sleep 60"], 90)
+
+        def refused(process):
+            installs.append(process)
+            raise PermissionError("root's")
+
+        def stop():
+            while not started.exists():
+                time.sleep(0.01)
+            os.kill(os.getpid(), signal.SIGTERM)
+
+        with (mock.patch.object(canary, "bootstrap", install),
+              mock.patch.object(canary.subprocess.Popen, "kill", refused)):
+            threading.Thread(target=stop, daemon=True).start()
+            code, report = self.night()
+        try:
+            self.assertEqual((code, report["outcome"], report["steps"]), (1, "restore-failed", ["stopped by SIGTERM"]))
+            self.assertEqual(self.calls("start"), ["--no-block", "paseka-night.timer", "paseka-engine.service"])
+            self.assertIsNone(installs[0].poll(), "the run waited for the install's end")
+        finally:
+            kill(installs[0])
+            installs[0].communicate()
+
+    def test_a_stop_at_any_rename_leaves_a_config_and_every_database(self):
+        rename, at, stopped = Path.rename, 0, True
+        while stopped:
+            at += 1
+            with self.subTest(at=at):
+                self.setUp()
+                renames = 0
+
+                def then_stop(path, target):
+                    nonlocal renames
+                    done = rename(path, target)
+                    renames += 1
+                    if renames == at:
+                        os.kill(os.getpid(), signal.SIGTERM)
+                    return done
+
+                with mock.patch.object(canary.Path, "rename", then_stop):
+                    code, report = self.night()
+                stopped = renames >= at
+                self.assertEqual(report["outcome"], "restore-failed" if stopped else "restored", report)
+                self.assertEqual((self.conf / "paseka.toml").read_text(), "old = 1\n")
+                self.assertLessEqual(set(self.texts()), {"before", "after"})
+        self.assertGreater(at, 8, "two renames for the config and for each of three databases")
 
     def test_every_report_goes_out_once(self):
         (self.conf / "paseka.toml").write_text('[inbox]\nroot = "/x"\nsocket = "/x/s"\n')
@@ -477,6 +559,38 @@ class Night(unittest.TestCase):
             self.assertEqual((canary.command_report(), sent), (0, ["restored", "updated"]))
             self.assertEqual((canary.command_report(), len(sent)), (0, 2))
         self.assertEqual(len(ids), 2, "the inbox takes two reports with one id as one event")
+
+    def test_a_report_the_inbox_has_already_is_published(self):
+        (self.conf / "paseka.toml").write_text(f'[inbox]\nroot = "{self.home}"\nsocket = "{self.home}/s"\n')
+        (self.home / "producer.key").write_bytes(bytes(32))
+        answers = [500, 409]
+        inbox = socket.socket(socket.AF_UNIX)
+        self.addCleanup(inbox.close)
+        inbox.bind(f"{self.home}/s")
+        inbox.listen()
+
+        def answer():
+            for status in answers:
+                taken = inbox.accept()[0]
+                with taken:
+                    taken.recv(65536)
+                    taken.sendall(f"HTTP/1.1 {status} x\r\n\r\n".encode())
+
+        server = threading.Thread(target=answer, daemon=True)
+        server.start()
+        canary.save({"host": "h", "mode": "nightly", "started": "2026-12-24T04:00:00", "outcome": "restored",
+                     "summary": ""})
+        self.assertEqual([canary.command_report() for _ in range(3)], [1, 0, 0])
+        server.join(10)
+
+    def test_a_report_file_that_is_no_json_fails_once(self):
+        state = self.home / "canary"
+        state.mkdir()
+        for name in ("last.json", "unsent-20261224040000.json"):
+            (state / name).write_text('{"started": "2026-12-2')
+        self.assertEqual([canary.command_report() for _ in range(2)], [1, 0])
+        self.assertEqual(sorted(p.name for p in state.iterdir()),
+                         ["last.json.invalid", "unsent-20261224040000.json.invalid"])
 
     def test_a_missing_nightly_is_reported(self):
         quiet = {"outcome": "unchanged", "missing": ""}

@@ -25,7 +25,10 @@ the canary reports `failed` with `is no release` until you install a release tha
    newest release GitHub lists that is no candidate (the nightly of `main`). GitHub often starts
    the nightly hours late: when tonight's is not listed and `main` has something newer than the
    newest release, the run waits for up to `nightly_wait` seconds (3.5 hours by default), then goes on
-   with what there is, and the report says which nightly was missing. Nothing newer than the
+   with what there is, and the report says which nightly was missing. The nightly is made of the
+   newest commit of `main` with green CI, but the wait looks at the head of `main`: when only
+   commits with red or unfinished CI are newer, the run waits the whole time for a nightly that is
+   not made. Nothing newer than the
    installed release (the identity of `~/.local/bin/paseka-install.record`), or it lacks the newest
    commit of `main` the installed one has (GitHub's comparison): the night ends here and, unless a
    nightly was missing, reports nothing.
@@ -55,14 +58,16 @@ the canary reports `failed` with `is no release` until you install a release tha
    `restore-failed` with the units that ran on.
 5. **Report.** The run's report goes to `~/.local/state/paseka-canary/last.json` and a line to `history.log` beside it. `paseka-canary-report.timer` at about
    08:00 publishes it once to the owner inbox as a `task_result` event, so the secretary tells
-   the owner in the morning which release runs, or what failed and what was restored. A report that
-   has not gone out when the next run ends (a rollback that ended after 08:00, an inbox that was
-   down) waits beside it as `unsent-<started>.json` and goes out first.
+   the owner in the morning which release runs, or what failed and what was restored. When a run is
+   still going at 08:00, the report waits for its end. A report that has not gone out when the next
+   run ends (an inbox that was down) waits beside it as `unsent-<started>.json` and goes out first.
+   A report file that is not valid JSON is logged once and moved aside as `<file>.invalid`.
 
-The unit stops a run after 12 hours, more than the limits of its steps together; a larger
+The unit stops a run after 13 hours, more than the limits of its steps together; a larger
 `nightly_wait` or `doctor_wait` needs a larger `TimeoutStartSec`. A run that is stopped
 (`systemctl stop`, a shutdown) saves its report first, `failed` before the update and
-`restore-failed` after its start, and asks for the units of before the update to start again.
+`restore-failed` after its start, and asks for the units of before the update to start again. With
+`bootstrap = "root"` it cannot end root's install, which may go on after it.
 
 Once the state after a rollback is confirmed, the owner removes the
 `<path>.before-restore-<STAMP>` files (beside a replicated database also

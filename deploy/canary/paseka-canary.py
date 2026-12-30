@@ -26,7 +26,7 @@ Thursday cut) the newest open release candidate ``v0.M.P-rc.N``, else the newest
 lists that is no candidate (channel nightly's newest but for candidates). A release that is not
 newer than the installed one by semver, or that lacks code of main the installed one has, is no
 update. An installed build that is no release is not updated: a rollback could not install it again.
-``report`` (timer ``paseka-canary-report.timer``, about 08:00): publishes the last run's report
+``report`` (timer ``paseka-canary-report.timer``, about 08:00, after a run that is still going): publishes the last run's report
 and those of earlier runs that have not gone out, each once, to the owner inbox as a ``task_result`` event signed with the inbox's ``producer.key``, so
 the secretary tells the owner in the morning. A night without an update publishes nothing, unless
 its nightly was missing.
@@ -56,7 +56,7 @@ import sys
 import time
 import tomllib
 import urllib.request
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from pathlib import Path
 
 # The account's home from the password database: a user manager may carry another HOME in its
@@ -113,6 +113,7 @@ BOOTSTRAP_SECONDS = 3600
 # The limits of a run's other long steps. TimeoutStartSec of paseka-canary.service is above their sum.
 BACKUP_SECONDS = 7200
 STOP_SECONDS = 900
+RESTIC_SECONDS = 1800
 RESTORE_SECONDS = 7200
 START_SECONDS = 900
 DOCTOR_SECONDS = 300
@@ -287,15 +288,21 @@ def log(text: str) -> None:
 def run(command: list[str], timeout: float, stdin: bytes | None = None,
         check: bool = False) -> subprocess.CompletedProcess[str]:
     try:
-        done = subprocess.run(command, input=stdin, capture_output=True, timeout=timeout, check=False)
+        # Not subprocess.run: it waits for the command's end also after SIGTERM or the timeout, and
+        # this account cannot kill root's.
+        process = subprocess.Popen(command, stdin=None if stdin is None else subprocess.PIPE,
+                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        try:
+            out, err = process.communicate(stdin, timeout)
+        except BaseException:
+            with contextlib.suppress(PermissionError):
+                process.kill()
+                process.wait()
+            raise
     except (OSError, subprocess.TimeoutExpired) as e:
-        # When SIGTERM ends the wait for a command, subprocess kills it, and may not kill root's.
-        if isinstance(e.__context__, Stopped):
-            raise e.__context__ from None
         raise CanaryError(f"{' '.join(command[:3])}: {e}") from e
-    result = subprocess.CompletedProcess(done.args, done.returncode,
-                                         done.stdout.decode("utf-8", "replace"),
-                                         done.stderr.decode("utf-8", "replace"))
+    result = subprocess.CompletedProcess(command, process.returncode, out.decode("utf-8", "replace"),
+                                         err.decode("utf-8", "replace"))
     if check and result.returncode != 0:
         tail = (result.stderr.strip() or result.stdout.strip()).splitlines()[-1:] or [""]
         raise CanaryError(f"{' '.join(command[:3])}: exit {result.returncode}: {tail[0]}")
@@ -306,7 +313,7 @@ def systemctl(*args: str, timeout: float = 600, check: bool = True) -> subproces
     return run(["systemctl", "--user", *args], timeout, check=check)
 
 
-def restic(backup: dict, repository: str, *args: str, timeout: float = 1800) -> str:
+def restic(backup: dict, repository: str, *args: str, timeout: float = RESTIC_SECONDS) -> str:
     url = backup["repositories"][repository]
     if url.startswith("~/"):
         url = str(HOME / url[2:])
@@ -461,12 +468,17 @@ def restic_time(text: str) -> float:
     return datetime.datetime.fromisoformat(f"{m[1]}{zone}").timestamp() + float(f"0.{m[2] or 0}")
 
 
-def take_snapshot(backup: dict, repository: str, started: float, run_tag: str) -> dict:
+def take_snapshot(backup: dict, repository: str, run_tag: str) -> dict:
     """A backup run now, its snapshot of ``repository`` tagged ``canary`` and ``RUN_TAG``
     (``canary-<local time>``): restic's listing of it (``id``, ``short_id``, ``time``,
     ``paths``). A change of tags gives a snapshot a new id, so it is listed again by its run tag."""
+    deadline = time.monotonic() + BACKUP_SECONDS
+    if "paseka-backup.service" in units_in("activating"):
+        log("snapshot: waiting for the backup run that is under way, which a start would only join")
+        systemctl("start", "paseka-backup.service", timeout=BACKUP_SECONDS, check=False)
     log("snapshot: systemctl --user start paseka-backup.service")
-    systemctl("start", "paseka-backup.service", timeout=BACKUP_SECONDS, check=False)
+    started = time.time()
+    systemctl("start", "paseka-backup.service", timeout=max(1, deadline - time.monotonic()), check=False)
     result = systemctl("show", "-p", "Result", "--value", "paseka-backup.service").stdout.strip()
     if result != "success":
         raise CanaryError(f"the backup run before the update ended with Result={result}; "
@@ -476,9 +488,9 @@ def take_snapshot(backup: dict, repository: str, started: float, run_tag: str) -
     if not listed:
         raise CanaryError(f"{repository} has no snapshot of host {backup['host']} after the backup run")
     snap = max(listed, key=lambda s: s.get("time", ""))
-    if restic_time(snap["time"]) < started - 60:
+    if restic_time(snap["time"]) < started:
         raise CanaryError(f"the newest snapshot {snap['short_id']} of {repository} is from {snap['time']}, "
-                          "before this run: the backup run made none")
+                          "before the backup run: it made none")
     restic(backup, repository, "tag", "--add", f"{TAG_KEEP},{run_tag}", snap["id"])
     tagged = json.loads(restic(backup, repository, "snapshots", "--json", "--tag", run_tag) or "[]")
     if len(tagged) != 1:
@@ -588,6 +600,17 @@ def keep_previous(backup: dict) -> dict[Path, tuple]:
     return {db: (was, copy) for db, copy in copies.items() if (was := schema(db)) is not None}
 
 
+@contextlib.contextmanager
+def whole() -> Iterator[None]:
+    """Holds SIGTERM back until the end of the block. Nothing is started in it: a command would
+    inherit that."""
+    try:
+        signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGTERM})
+        yield
+    finally:
+        signal.pthread_sigmask(signal.SIG_UNBLOCK, {signal.SIGTERM})
+
+
 def put_back(db: Path, copy: Path, stamp: str) -> None:
     """``db`` as it was before the update; the replaced one and its companions stay beside it."""
     part = db.with_name(f"{db.name}.canary-part")
@@ -604,11 +627,12 @@ def put_back(db: Path, copy: Path, stamp: str) -> None:
         part.with_name(part.name + made).unlink(missing_ok=True)
     if db.exists():
         shutil.copymode(db, part)
-    for old in (db, *(db.with_name(db.name + s) for s in ("-wal", "-shm", "-journal")),
-                db.with_name(f".{db.name}-litestream")):
-        if old.exists():
-            old.rename(old.with_name(f"{old.name}.before-restore-{stamp}"))
-    part.rename(db)
+    with whole():
+        for old in (db, *(db.with_name(db.name + s) for s in ("-wal", "-shm", "-journal")),
+                    db.with_name(f".{db.name}-litestream")):
+            if old.exists():
+                old.rename(old.with_name(f"{old.name}.before-restore-{stamp}"))
+        part.rename(db)
 
 
 def roll_back(kept: dict[Path, tuple]) -> tuple[bool, list[str]]:
@@ -619,8 +643,9 @@ def roll_back(kept: dict[Path, tuple]) -> tuple[bool, list[str]]:
     part = PASEKA_CONF.with_name(f"{PASEKA_CONF.name}.canary-part")
     shutil.rmtree(part, ignore_errors=True)
     shutil.copytree(PREVIOUS / "config", part, symlinks=True)
-    PASEKA_CONF.rename(PASEKA_CONF.with_name(f"{PASEKA_CONF.name}.before-restore-{stamp}"))
-    part.rename(PASEKA_CONF)
+    with whole():
+        PASEKA_CONF.rename(PASEKA_CONF.with_name(f"{PASEKA_CONF.name}.before-restore-{stamp}"))
+        part.rename(PASEKA_CONF)
     well, done = True, [f"put back {PASEKA_CONF}, what it replaced kept as <path>.before-restore-{stamp}"]
     for db, (was, copy) in kept.items():
         if schema(db) == was:
@@ -735,7 +760,7 @@ def update(config: dict, mode: str, dry_run: bool, now: datetime.datetime, repor
         script = fetch_bootstrap(config)
         before = units_in("active")
         run_tag = f"{TAG_KEEP}-{now.strftime('%Y%m%dT%H%M%S')}"
-        snap = take_snapshot(backup, repository, now.timestamp(), run_tag)
+        snap = take_snapshot(backup, repository, run_tag)
         report["snapshot"] = snap["id"]
         try:
             kept = keep_previous(backup)
@@ -831,7 +856,8 @@ def publish(inbox_root: Path, inbox_socket: Path, packet: dict) -> None:
     except OSError as e:
         raise CanaryError(f"inbox {inbox_socket} unreachable: {e}") from e
     status = answer[9:12].decode("ascii", "replace")
-    if not answer.startswith(b"HTTP/1.1 ") or status != "200":
+    # 409: it has this event already, from a try whose answer was lost.
+    if not answer.startswith(b"HTTP/1.1 ") or status not in ("200", "409"):
         rest = answer.split(b"\r\n\r\n", 1)[-1][:200]
         raise CanaryError(f"inbox {inbox_socket} answered {status}: {rest!r}")
 
@@ -869,8 +895,12 @@ def publish_report(path: Path) -> int:
     except FileNotFoundError:
         log("no canary run to report")
         return 0
-    except (OSError, ValueError) as e:
+    except OSError as e:
         log(f"paseka-canary: report: {path}: {e}")
+        return 1
+    except ValueError as e:
+        aside = path.replace(path.with_name(f"{path.name}.invalid"))
+        log(f"paseka-canary: report: {path} is no report, moved to {aside}: {e}")
         return 1
     if report.get("published"):
         log(f"the run of {report['started']} is reported already")
