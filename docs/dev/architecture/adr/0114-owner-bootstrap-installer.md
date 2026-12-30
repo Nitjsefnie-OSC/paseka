@@ -603,9 +603,10 @@ nothing changed, while the old code ran on.
   managers and restarts the enabled services, in root mode qbd, the gateway and the system engine too.
 - **Root has its own.** Its restarts come after those of the account install, whose marker is gone by
   then. A line `regroup` in it says that the account's manager has to restart to be in the group
-  `qb-clients`; the account's groups do not show that.
+  `qb-clients`; the account's groups do not show that. The line goes as soon as the manager has
+  restarted, so when that run fails later, the next one does not restart it again.
 - A run that ends before it changed anything leaves the marker too, and costs one restart that was not
   needed. `--uninstall` removes both.
 
 Tests: `ci/bootstrap_run.py` cuts a run in the wait for the owner's turn and lets `enable --now` fail; its
-mode root lets qbd's restart fail.
+mode root lets qbd's restart fail, and then the engine's after the restart of the account's manager.

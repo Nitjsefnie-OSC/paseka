@@ -201,7 +201,7 @@
 # and membership it made new; the copy bootstrap.NAME.sh beside it runs the account uninstall. While
 # a root run is on, bootstrap.NAME.pending there does for qbd, the gateway and the system engine what
 # bootstrap.pending does for the account's units; its line regroup says that NAME's manager has to
-# restart for the group.
+# restart for the group, and goes once it has.
 # With profile full, after the checks of NAME's files and the questions of the language and the
 # provider and before the others, it installs with apt-get, non-interactive, the Ubuntu packages
 # among restic and sqlite3 whose command is not on PATH; when apt finds no candidate for one, its
@@ -217,8 +217,8 @@
 # and keeps hive.toml, paseka.toml, the token file, the state directory and paseka-backup's
 # ~/.local/share/paseka-backup and ${XDG_CACHE_HOME:-$HOME/.cache}/paseka-backup, whose repository
 # holds copies of paseka.toml and the token, naming them; it removes
-# bootstrap.sha256 and bootstrap.channel with the record. As root it first disables and removes the system units of the
-# root record and NAME's qb gateway files it recorded, runs that as NAME, then removes the recorded
+# bootstrap.sha256, bootstrap.channel and bootstrap.pending with the record. As root it first
+# disables and removes the system units of the root record and NAME's qb gateway files it recorded, runs that as NAME, then removes the recorded
 # qbd files, each FILE.new its sha256 file names, the group or membership and the qb binary, turns
 # linger off only when it turned it on, removes the usage ledger's directory, and
 # keeps the account, its home and the qb credentials, naming them. A failure exits 1 (2 for usage)
@@ -3371,6 +3371,8 @@ root_main() {
     engine_stop
     reason=$(systemctl restart "user@$uid.service" 2>&1 < /dev/null) ||
       fail manager "systemctl restart user@$uid.service: $reason"
+    # printf, since dash exits at a failed redirection of `:` before fail can name the step.
+    printf '' > "$rpending" || fail record "cannot write $rpending"
     calls="$calls${calls:+; }restarted user@$uid.service for the group $qb_group"
   fi
   manager

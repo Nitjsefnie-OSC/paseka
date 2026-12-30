@@ -67,7 +67,8 @@ keeps the provider, a rerun takes it unasked, and a `--provider` other than the 
 fails before any write: an installed provider is not switched. To install
 something other than a published release, `--release-dir <release-dir>` takes an unpacked release
 directory, such as the CI artifact below, from a checkout: `deploy/bootstrap.sh --release-dir <release-dir>`. A second run with the
-same answers changes nothing and says so. A rerun keeps every section, key and value of the
+same answers changes nothing and says so. After a run that was interrupted or failed, the same
+command again finishes its restarts, also when every file is already in place. A rerun keeps every section, key and value of the
 current `paseka.toml`, offers its `engine.language` as the language's default (a value other than `ru` or `en` is
 named and `LANG` gives the default), rewrites only the
 keys of the answers, adds the template's keys it lacks (`api.qbd_bearer_file` only once root mode
