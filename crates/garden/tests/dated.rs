@@ -621,6 +621,71 @@ fn an_event_keeps_its_day_when_a_later_fact_tells_what_happened() {
 }
 
 #[test]
+#[allow(clippy::cast_precision_loss)]
+fn an_event_that_happens_again_keeps_the_day_that_was_over() {
+    let day = midnight("2026-12-16");
+    for (told, days) in [
+        (day + 86_400, vec!["2026-12-16", "2027-01-20"]),
+        (day + 86_399, vec!["2027-01-20"]),
+    ] {
+        let again = midnight("2027-01-20");
+        let (mut g, old) = fair_on("2026-12-16");
+        let next = about_fair("The next winter fair is in January.", again, told);
+        supersedes(&mut g, &old, &next, told);
+        assert_eq!(event_days(&g), days, "judged, told at {told}");
+
+        let (mut g, _) = fair_on("2026-12-16");
+        // An equal end would make it a repetition of the first one, which writes nothing.
+        let same = c7::ProposeRequest {
+            valid_to: Some((again + 86_400) as f64),
+            ..about_fair("The winter fair is on its day.", again, told)
+        };
+        accept(&mut g, &same, told);
+        settle(&mut g.store_mut(), told);
+        assert_eq!(event_days(&g), days, "cut at intake, told at {told}");
+    }
+}
+
+#[test]
+fn an_event_moved_back_to_its_first_day_is_listed_on_it() {
+    let at = recorded() + 86_400;
+    let first = midnight("2027-01-20");
+    let (mut g, old) = fair_on("2027-01-20");
+    let later = about_fair(
+        "The winter fair was moved to a later day.",
+        midnight("2027-01-27"),
+        at,
+    );
+    supersedes(&mut g, &old, &later, at);
+    assert_eq!(event_days(&g), ["2027-01-27"]);
+
+    let back = at + 86_400;
+    let id = accept(
+        &mut g,
+        &about_fair("The winter fair is on the 20th after all.", first, back),
+        back,
+    );
+    let part = hint(&mut g, &id, back + 1).remove(0);
+    let same = vec![verdict(&part, c7::ReconcileRelation::Duplicate, "same day")];
+    let applied = done(&mut g, vec![(id, same)], back + 2)
+        .remove(0)
+        .outcomes
+        .remove(0)
+        .applied;
+    assert_eq!(applied, c7::ReconcileApplied::Merged);
+    assert_eq!(event_days(&g), ["2027-01-20", "2027-01-27"]);
+
+    let again = back + 86_400;
+    let moved = about_fair(
+        "The winter fair was moved once more.",
+        midnight("2027-01-25"),
+        again,
+    );
+    supersedes(&mut g, &part, &moved, again);
+    assert_eq!(event_days(&g), ["2027-01-25", "2027-01-27"]);
+}
+
+#[test]
 fn an_event_of_several_days_that_a_merge_moved_keeps_its_day() {
     let r = recorded();
     let mut g = lexical_garden(&[], &[]);
