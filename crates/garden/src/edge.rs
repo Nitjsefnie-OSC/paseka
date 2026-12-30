@@ -503,17 +503,18 @@ impl Span {
 
 /// The parts of `old` outside `span` that stay believed once a restatement over `span`
 /// replaces it: the time before `span` always, the time after it unless the restatement took
-/// its start from `old` (then it only moves the end).
+/// its start from `old` (then it only moves the end). No part is longer than `old` was.
 fn kept_slices(old: &Fact, span: Span, inherited_start: bool) -> Vec<(UnixTime, Option<UnixTime>)> {
     let mut keep = Vec::new();
     if old.valid_from < span.from {
-        keep.push((old.valid_from, Some(span.from)));
+        let end = old.valid_to.map_or(span.from, |t| t.min(span.from));
+        keep.push((old.valid_from, Some(end)));
     }
     if let Some(end) = span.to
         && !inherited_start
         && old.valid_to.is_none_or(|t| t > end)
     {
-        keep.push((end, old.valid_to));
+        keep.push((end.max(old.valid_from), old.valid_to));
     }
     keep
 }
@@ -1280,7 +1281,7 @@ impl<'a> Edge<'a> {
                 let both = current(self.store, rival)? && current(self.store, written)?;
                 // As when the judge retracts it: nothing a plan still ahead says ever held.
                 let plan = match (self.store.fact(written)?, self.store.fact(rival)?) {
-                    (Some(new), Some(old)) => crate::judge::ahead(&new, &old),
+                    (Some(new), Some(old)) => crate::judge::ahead(self.store, &new, &old)?,
                     _ => false,
                 };
                 self.retract(rival, written, !plan, now)?;

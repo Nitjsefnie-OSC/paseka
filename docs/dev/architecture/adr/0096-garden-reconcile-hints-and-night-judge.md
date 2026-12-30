@@ -295,13 +295,21 @@ the 20th, or cancelled today, both facts stayed current.
   its entity and its siblings that begin later. The ranking and the limit of `edge::HINTS` are the
   same. A new fact that is over gets only the facts that held at its end, as before.
 - **Verdict (section 2).** The later `valid_from` wins between facts of one source rank, so a move to
-  an earlier day would have been recorded as a contradiction. A new fact now also wins over a hint
-  that begins after it and after the new fact was told, when its source ranks no lower and no source
-  has stated the hint again since. A hint that had begun when the new fact was told keeps the old
-  rule: a fact about the past, told today, retires nothing current.
-- **What stays.** Such a hint never held, so it is retracted whole: no part of it stays believed
-  outside the valid interval of the new fact, also when that one ends before the hint's day, and also
-  when the owner accepts the new fact on a contradiction. The undo writes it back whole.
+  an earlier day would have been recorded as a contradiction. A new fact now also wins over a
+  **plan**, when its source ranks no lower and no source has stated the plan again since. A hint is a
+  plan when its statement begins after the new fact does and after the new fact was told. A hint that
+  had begun when the new fact was told keeps the old rule: a fact about the past, told today, retires
+  nothing current.
+- **Parts.** A hint can be a part that an earlier supersede kept: Ada works from Riga since 2020 and
+  from Porto from the 10th to the 20th, so Riga stays until the 10th and from the 20th on. The part
+  from the 20th on is no plan, since the statement began in 2020 (the last item of `Store::lineage`),
+  and the rank order weighs it by that start too. When the new fact is over before such a part
+  begins, a `supersedes` on it is `not_applied`: the part stays, and the verdict does not become a
+  contradiction that would stop the supersede of the part that holds now.
+- **What stays.** A plan never held, so it is retracted whole: no part of it stays believed
+  outside the valid interval of the new fact, also when that one ends before the plan's day, and also
+  when the owner accepts the new fact on a contradiction. The undo writes it back whole. What stays
+  of any other fact is never longer than the fact was.
 
 **What it adds to the judge's work**, counted on the synthetic set of the selection eval with every
 fifth earlier fact beginning a month ahead (`crates/garden/tests/reconcile_eval.rs`, 419 new facts,

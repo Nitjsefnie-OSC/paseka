@@ -44,7 +44,8 @@ check that looks at the fields of a card and sees that they contradict each othe
 
 3. **What is applied** (`card_done`). The garden applies a finding by the code and the rules of the
    judge of ADR-0096: a duplicate is retracted in favour of the other fact, a superseded fact stays
-   believed outside the interval of its successor. The sources were read, so the rank of a source
+   believed outside the interval of its successor, but a plan that never began is retracted whole
+   (amendment of 2026-12-30 to ADR-0096). The sources were read, so the rank of a source
    does not stop a supersede here as it does there: a fact observed later that holds from no earlier
    replaces any but the owner's own word. A supersede still forbidden and a contradiction
    become an open digest item, which marks both facts `disputed`. Each is a row of
