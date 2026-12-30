@@ -352,6 +352,12 @@ jobs:
       - name: Unit tests of the cache prune
         timeout-minutes: 2
         run: python3 -m unittest ci.test_cache_prune
+      - name: Unit tests of the canary's choices
+        timeout-minutes: 2
+        run: python3 -m unittest ci.test_canary
+      - name: What the encoder and canary workflows run starts them, and their cached model's sources
+        timeout-minutes: 2
+        run: python3 -m unittest ci.test_path_filters
       - name: Unit tests of the vendored C4G check against the qb pin
         timeout-minutes: 2
         run: python3 ci/test_c4g_pin_check.py

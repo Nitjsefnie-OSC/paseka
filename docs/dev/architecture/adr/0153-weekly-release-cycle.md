@@ -348,10 +348,10 @@ with an installation token of the organization's GitHub App paseka-bot, made in 
 variable `PASEKA_BOT_CLIENT_ID` and the repository secret `PASEKA_BOT_PRIVATE_KEY`. Each token is
 scoped to this repository and to the permissions its step needs (`contents: write`, and
 `pull-requests: write` for the backport's pull request); the job's own token keeps only the rest
-(checkout, comments, issues, `assurance.yml`). Pushes and pull requests made with the App's
+(checkout, comments, issues). Pushes and pull requests made with the App's
 token start workflows as any other does, so `gen.yml` no longer asks the worker for a commit of
-its own and `backport.yml` no longer starts `ci.yml` by hand; it still starts `assurance.yml`,
-which has no `pull_request` trigger. The backport's token asks for no `workflows` permission, so
+its own and `backport.yml` starts neither `ci.yml` nor `assurance.yml` by hand: both run on its
+pull request. The backport's token asks for no `workflows` permission, so
 a backport that changes `.github/workflows` still fails its push and opens an issue. A fork's pull
 request gets no secrets: its backport is still run by hand.
 
