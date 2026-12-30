@@ -48,6 +48,13 @@ struct Case {
 
 /// The garden holding every earlier fact and every new fact of the set, and the cases.
 fn garden() -> (Store, Vec<Case>) {
+    let (store, cases, _) = garden_of(usize::MAX, usize::MAX);
+    (store, cases)
+}
+
+/// [`garden`] with the first `kept` earlier facts of each person alone, of all of which every
+/// `ahead`-th begins a month after [`NOW`]; those too.
+fn garden_of(kept: usize, ahead: usize) -> (Store, Vec<Case>, HashSet<FactId>) {
     let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/reconcile-eval");
     let lines = |name: &str| -> Vec<Value> {
         std::fs::read_to_string(dir.join(name))
@@ -85,6 +92,7 @@ fn garden() -> (Store, Vec<Case>) {
         }
     };
     let mut facts = Vec::new();
+    let mut plans = HashSet::new();
     for e in lines("entities.jsonl") {
         let id = e["id"].as_str().unwrap();
         store
@@ -97,8 +105,13 @@ fn garden() -> (Store, Vec<Case>) {
                 attrs: Attrs::None,
             })
             .unwrap();
-        for f in e["facts"].as_array().unwrap() {
-            facts.push(fact(f[0].as_str().unwrap(), id, f[1].as_str().unwrap()));
+        for f in e["facts"].as_array().unwrap().iter().take(kept) {
+            let mut earlier = fact(f[0].as_str().unwrap(), id, f[1].as_str().unwrap());
+            if (facts.len() + 1).is_multiple_of(ahead) {
+                earlier.valid_from = NOW + 30 * 86_400;
+                plans.insert(earlier.id.clone());
+            }
+            facts.push(earlier);
         }
     }
     let mut cases = Vec::new();
@@ -112,7 +125,7 @@ fn garden() -> (Store, Vec<Case>) {
         });
     }
     store.insert_facts(&facts).unwrap();
-    (store, cases)
+    (store, cases, plans)
 }
 
 /// Stores the vector `embedder` gives every fact's passage, as the worker does.
@@ -166,6 +179,53 @@ fn hint_recall_of_the_fake_embedder_and_the_lexical_ranking_does_not_fall() {
     println!("reconcile eval: recall@{HINTS} fake {dense:.3}, lexical {lexical:.3}");
     assert!(dense >= FAKE_FLOOR, "fake embedder recall {dense:.3}");
     assert!(lexical >= LEXICAL_FLOOR, "lexical recall {lexical:.3}");
+}
+
+/// What the facts that begin later add to the judge's work, where every fifth earlier fact does:
+/// they take free places and push out the last hints, and the others keep their order.
+#[test]
+fn facts_that_begin_later_add_hints_only_where_places_are_free() {
+    let fake = HashEmbedder::new(256);
+    for kept in [1, 4, 100] {
+        let (mut store, cases, plans) = garden_of(kept, 5);
+        embed(&mut store, &fake);
+        let of = |id: &FactId| store.fact(id).unwrap().unwrap().entity.0;
+        let plans_of = plans.iter().fold(HashMap::new(), |mut n, id| {
+            *n.entry(of(id)).or_insert(0) += 1;
+            n
+        });
+        let new: HashSet<&str> = cases.iter().map(|c| c.id.as_str()).collect();
+        for model in [Some(fake.model_id()), None] {
+            // Without and with the facts that begin later.
+            let (mut judged, mut offered, mut found) = ([0; 2], [0; 2], [0; 2]);
+            for c in &cases {
+                let fact = store.fact(&FactId(c.id.clone())).unwrap().unwrap();
+                let hints = |later: bool| {
+                    let skip =
+                        |id: &FactId| new.contains(id.0.as_str()) || (!later && plans.contains(id));
+                    nearest(&store, &fact, model, HINTS, NOW, NOW, &skip)
+                        .unwrap()
+                        .0
+                };
+                let both = [hints(false), hints(true)];
+                for (i, hints) in both.iter().enumerate() {
+                    judged[i] += usize::from(!hints.is_empty());
+                    offered[i] += hints.len();
+                    found[i] += usize::from(hints.iter().any(|h| h.0 == c.gold));
+                }
+                let [before, after] = both;
+                let own = plans_of.get(&c.entity).copied().unwrap_or(0);
+                let most = HINTS.min(before.len() + own);
+                assert!(after.len() <= most && (model.is_none() || after.len() == most));
+                let stay: Vec<FactId> = after.into_iter().filter(|h| !plans.contains(h)).collect();
+                assert!(before.starts_with(&stay));
+            }
+            println!(
+                "reconcile eval: up to {kept} earlier facts each, {model:?}: judged {judged:?}, \
+                 hints {offered:?}, related found {found:?}"
+            );
+        }
+    }
 }
 
 /// The real e5-small weight file of `PASEKA_GARDEN_EVAL_MODEL` (the `encoder.yml` job).

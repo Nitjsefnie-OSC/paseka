@@ -85,7 +85,7 @@ a day ahead of it itself, by the rule of section 1: the event has moved. The par
 
 Nothing is stored for it: the part's id and its time of record say what it was cut from, so events
 moved before this change leave their old day too. An undo of the judge's change lists the old day
-again. An event moved to an earlier day keeps both: the judge's hints are the facts that hold on the
-new day (ADR-0096 section 1), and the old one does not yet. A trip of several days about which a
+again. The old day of an event moved to an earlier day, or cancelled before it, leaves no part: the
+judge's supersede retracts it whole (ADR-0096, amendment of 2026-12-30). A trip of several days about which a
 later fact tells a change from its third day on ("from the 7th in another hotel") reads as a moved
 one: when the judge answers `supersedes`, the trip leaves its first day.

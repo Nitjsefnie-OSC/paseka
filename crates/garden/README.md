@@ -38,8 +38,8 @@ binaries are in the release and run under the user unit `paseka-garden.service` 
   wait in the digest until the owner settles them with `resolve`. A new fact without an
   attribute gets as hints the five earlier facts of its entity nearest to it, which the night's
   judge weighs it against (ADR-0096): duplicates are merged into the earlier fact and supersedes
-  applied silently, by source rank or, for a later dated `raw` or `owner` fact, over an
-  open-ended earlier one; contradictions wait in the digest; `reconcile_review` lists these
+  applied silently, by source rank, for a later dated `raw` or `owner` fact over an open-ended
+  earlier one, or for a fact told later over one that was still ahead; contradictions wait in the digest; `reconcile_review` lists these
   changes on demand and `reconcile_undo` reverses one. The garden offers pairs of entities that
   may be one to a judge (`merge_take`) and merges a pair judged `same` (`merge_done`,
   ADR-0178); the night's stage e calls both. `merge_review` lists the merges on demand and
@@ -283,7 +283,7 @@ ADR-0047 section 2.
 | `forget_take` | the night stage's batch of the forget queue: up to `limit` rows not taken with an `id` after `after`, by `id`; leases nothing |
 | `forget_done` | clears each row of `ids`: closes its fact if still current, with no new version, and marks the row taken; an unknown id is `404 not_found` before any row |
 | `reconcile_take` | the night judge's batch: up to `limit` facts with their hints after `after` by queue place; leases nothing |
-| `reconcile_done` | applies the judge's verdicts per fact: merges a duplicate into the earlier fact, applies a supersede by source rank or, for a later dated `raw` or `owner` fact, over an open-ended earlier one, records a contradiction for the digest; an unknown fact is `404 not_found` and a hint of another fact `400 invalid_request` before any item |
+| `reconcile_done` | applies the judge's verdicts per fact: merges a duplicate into the earlier fact, applies a supersede by source rank, for a later dated `raw` or `owner` fact over an open-ended earlier one, or for a fact told later over one that was still ahead, records a contradiction for the digest; an unknown fact is `404 not_found` and a hint of another fact `400 invalid_request` before any item |
 | `reconcile_review` | the judge's changes, newest first, by entity, relation and open contradictions only |
 | `reconcile_undo` | reverses one change and keeps its pair from the judge |
 | `merge_take` | the night's batch of entity pairs that may be one: up to `limit` pairs without a verdict, people with a phone or an email in common first, then those judged `same` last and not merged, each side with its newest current non-secret facts; reads only |

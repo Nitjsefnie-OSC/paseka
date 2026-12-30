@@ -475,7 +475,7 @@ fn dense(
     let mut means: Vec<(usize, Vec<f32>)> = Vec::new();
     for (i, id) in ids.iter().enumerate() {
         let mut sum: Vec<f32> = Vec::new();
-        store.each_vector_of(id, model, (opts.now, opts.now), &mut |fact, v| {
+        store.each_vector_of(id, model, (opts.now, opts.now), false, &mut |fact, v| {
             if sum.is_empty() {
                 sum.resize(v.len(), 0.0);
             }
