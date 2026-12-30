@@ -616,6 +616,37 @@ fn a_moved_event_is_listed_on_its_new_day_alone_until_the_move_is_undone() {
 
 #[test]
 #[allow(clippy::cast_precision_loss)]
+fn an_event_with_an_end_moved_to_a_later_day_leaves_its_old_day_until_the_move_is_undone() {
+    let at = recorded() + 86_400;
+    let fair = EntityId("e-fair".into());
+    // The fair is over before the new day, at its start and after it.
+    for end in ["2027-01-21", "2027-01-27", "2027-01-29"] {
+        let mut g = lexical_garden(&[], &[]);
+        event(&mut g, "e-fair", "Winter fair");
+        let said = c7::ProposeRequest {
+            valid_to: Some(midnight(end) as f64),
+            ..about_fair("The winter fair is on.", midnight("2027-01-20"), recorded())
+        };
+        let old = accept(&mut g, &said, recorded());
+        settle(&mut g.store_mut(), recorded());
+        let day = midnight("2027-01-27");
+        let moved = about_fair("The winter fair was moved.", day, at);
+        let change = supersedes(&mut g, &old, &moved, at);
+        assert_eq!(event_days(&g), ["2027-01-27"], "until {end}");
+        // What stays of the old fact is no longer than it was.
+        let last = midnight(end).min(day);
+        for (when, held) in [(last - 1, 1), (last, usize::from(last == day))] {
+            let facts = g.store().facts_of(&fair, when, at + 2).unwrap();
+            assert_eq!(facts.len(), held, "until {end}, at {when}");
+        }
+        let undo = c7::ReconcileUndoRequest { change_id: change };
+        g.garden_reconcile_undo(&undo, at + 60).unwrap();
+        assert_eq!(event_days(&g), ["2027-01-20", "2027-01-27"], "until {end}");
+    }
+}
+
+#[test]
+#[allow(clippy::cast_precision_loss)]
 fn a_cancelled_event_leaves_the_calendar_until_the_cancellation_is_undone() {
     let at = recorded() + 86_400;
     // The cancellation ends never, before the day and after it.
