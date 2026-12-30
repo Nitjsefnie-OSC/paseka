@@ -332,6 +332,13 @@ its own of a replicated one, since a restore from the replica takes every WAL si
 snapshot (over 9 GB for a store of 0.6 GB). A rollback puts the config back, and each database whose
 schema the update changed, then installs the previous release. What was written since to every other file stays. The snapshot is for a rollback by hand.
 
+**The canary's night** (changed on 2026-12-30, issue #1295). GitHub starts the scheduled nightly three
+to five hours late, after the canary's 04:00. The run now waits for tonight's nightly for up to 3.5
+hours when `main` has something newer than the newest release, and the report says when it did not
+come. The unit's limit is 12 hours, above the limits of the script's steps together, so systemd does
+not cut a rollback; a run that is stopped all the same leaves its report. A report that has not gone
+out is kept until it has, not overwritten by the next night's.
+
 ## Amendment 2026-12-13: the bot pushes with the org's GitHub App
 
 The owner's decision in chat on 2026-12-13 (msg 19432). It replaces the paragraph **Tokens** of

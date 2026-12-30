@@ -8,7 +8,9 @@ import hmac
 import importlib.util
 import json
 import os
+import re
 import shutil
+import signal
 import sqlite3
 import subprocess
 import tempfile
@@ -87,6 +89,66 @@ class Mode(unittest.TestCase):
         for day, mode in expected.items():
             self.assertEqual(canary.mode_of(datetime.datetime(2026, 12, day, 4, 0), days), mode, day)
         self.assertEqual(canary.mode_of(datetime.datetime(2026, 12, 11, 4, 0), []), "nightly")
+
+
+class Nightly(unittest.TestCase):
+    """The wait for a nightly that GitHub starts late."""
+
+    LATE = ["v0.1.5-nightly.20261225", "v0.1.4"]
+
+    def wait(self, listings: list, ahead: int = 3) -> tuple[list[str], str, list[float]]:
+        """``await_nightly`` at 02:00 UTC of 2026-12-26 with a clock that only its sleeps move;
+        the last listing stays."""
+        clock, slept = [0.0], []
+
+        def sleep(seconds):
+            slept.append(seconds)
+            clock[0] += seconds
+
+        def listed(config):
+            found = listings.pop(0) if len(listings) > 1 else listings[0]
+            if isinstance(found, Exception):
+                raise found
+            return found
+
+        now = mock.Mock(wraps=datetime.datetime)
+        now.now.return_value = datetime.datetime(2026, 12, 26, 2, 0, tzinfo=datetime.UTC)
+        with (mock.patch.object(canary, "github_releases", listed), mock.patch.object(canary, "log"),
+              mock.patch.object(canary, "github", return_value={"ahead_by": ahead}),
+              mock.patch.object(canary.time, "sleep", sleep),
+              mock.patch.object(canary.time, "monotonic", lambda: clock[0]),
+              mock.patch.object(canary.datetime, "datetime", now)):
+            releases, missing = canary.await_nightly({"nightly_wait": 3600})
+        return releases, missing, slept
+
+    def test_the_date_that_is_due(self):
+        for now, due in ((datetime.datetime(2026, 12, 25, 23, 16), "20261225"),
+                         (datetime.datetime(2026, 12, 25, 23, 17), "20261226"),
+                         (datetime.datetime(2026, 12, 26, 2, 0), "20261226")):
+            self.assertEqual(canary.nightly_due(now), due, now)
+
+    def test_it_waits_for_the_nightly_that_is_due(self):
+        tonight = ["v0.1.5-nightly.20261226", *self.LATE]
+        releases, missing, slept = self.wait([self.LATE, canary.CanaryError("504"), self.LATE, tonight])
+        self.assertEqual((releases, missing, len(slept)), (tonight, "", 3))
+
+    def test_the_lag_is_said_after_the_limit(self):
+        releases, missing, slept = self.wait([self.LATE])
+        self.assertEqual((releases, sum(slept)), (self.LATE, 3600))
+        self.assertEqual(missing, "the nightly of 20261226 is not published, the newest is v0.1.5-nightly.20261225")
+
+    def test_no_wait_when_main_did_not_change(self):
+        self.assertEqual(self.wait([self.LATE], ahead=0), (self.LATE, "", []))
+
+
+class Limits(unittest.TestCase):
+    def test_the_unit_outlasts_the_limits_of_the_steps(self):
+        unit = (SCRIPT.parent / "paseka-canary.service").read_text()
+        limit = int(re.search(r"^TimeoutStartSec=(\d+)h$", unit, re.MULTILINE)[1]) * 3600
+        steps = (canary.DEFAULTS["nightly_wait"] + canary.BACKUP_SECONDS + canary.RESTORE_SECONDS
+                 + 2 * (canary.BOOTSTRAP_SECONDS + canary.STOP_SECONDS + canary.START_SECONDS
+                        + canary.DEFAULTS["doctor_wait"] + canary.DOCTOR_SECONDS))
+        self.assertGreater(limit, steps)
 
 
 class Report(unittest.TestCase):
@@ -222,9 +284,10 @@ class Night(unittest.TestCase):
         self.started_by_stop: dict[str, str] = {}
         self.unstoppable: set[str] = set()
         self.has_code = True
-        self.config = {**canary.DEFAULTS, "enabled": True, "repository": "local"}
+        self.config = {**canary.DEFAULTS, "enabled": True, "repository": "local", "nightly_wait": 0}
+        self.addCleanup(signal.signal, signal.SIGTERM, signal.getsignal(signal.SIGTERM))
         backup = {"repositories": {"local": "repo"}, "keep_tags": ["canary"], "spool": spool, "replication": True}
-        real_run = canary.run
+        self.real_run = real_run = canary.run
 
         def run(command, timeout, **kwargs):
             if command[0] == "sqlite3":
@@ -367,6 +430,58 @@ class Night(unittest.TestCase):
         code, report = self.night()
         self.assertEqual((code, report["outcome"], self.installs), (0, "updated", ["v0.2.0"]), report)
         self.assertFalse((self.home / "canary/previous").exists())
+
+    def test_a_run_that_is_stopped_leaves_a_report_and_starts_the_units(self):
+        with mock.patch.object(canary, "put_back", lambda *args: os.kill(os.getpid(), signal.SIGTERM)):
+            code, report = self.night()
+        self.assertEqual((code, report["outcome"], report["steps"][-1]), (1, "restore-failed", "stopped by SIGTERM"))
+        self.assertEqual(self.installs, ["v0.2.0"])
+        self.assertEqual({u: self.units[u] for u in ("paseka-night.timer", "paseka-engine.service")},
+                         {"paseka-night.timer": "active", "paseka-engine.service": "active"})
+
+    def test_a_run_that_is_stopped_before_the_update_changed_nothing(self):
+        with mock.patch.object(canary, "take_snapshot", lambda *args: os.kill(os.getpid(), signal.SIGTERM)):
+            code, report = self.night()
+        self.assertEqual((code, report["outcome"], self.installs, self.calls("start")), (1, "failed", [], []))
+
+    def test_a_stop_ends_the_run_also_when_the_command_cannot_be_killed(self):
+        with mock.patch.object(canary.subprocess, "run") as command:
+            def refused(*args, **kwargs):
+                try:
+                    raise canary.Stopped
+                except canary.Stopped:
+                    raise PermissionError("root's") from None
+
+            command.side_effect = refused
+            with self.assertRaises(canary.Stopped):
+                self.real_run(["sudo"], 1)
+
+    def test_every_report_goes_out_once(self):
+        (self.conf / "paseka.toml").write_text('[inbox]\nroot = "/x"\nsocket = "/x/s"\n')
+        sent: list[str] = []
+        ids: set[str] = set()
+        down = [True]
+
+        def publish(root, sock, packet):
+            if down[0]:
+                raise canary.CanaryError("inbox unreachable")
+            sent.append(json.loads(packet["payload"])["outcome"])
+            ids.add(packet["id"])
+
+        for outcome, started in (("restored", "2026-12-24T04:00:00"), ("unchanged", "2026-12-24T04:00:20"),
+                                 ("updated", "2026-12-24T04:00:40")):
+            canary.save({"host": "h", "mode": "nightly", "started": started, "outcome": outcome, "summary": ""})
+        with mock.patch.object(canary, "publish", publish):
+            self.assertEqual((canary.command_report(), sent), (1, []))
+            down[0] = False
+            self.assertEqual((canary.command_report(), sent), (0, ["restored", "updated"]))
+            self.assertEqual((canary.command_report(), len(sent)), (0, 2))
+        self.assertEqual(len(ids), 2, "the inbox takes two reports with one id as one event")
+
+    def test_a_missing_nightly_is_reported(self):
+        quiet = {"outcome": "unchanged", "missing": ""}
+        self.assertFalse(canary.unsent(quiet))
+        self.assertTrue(canary.unsent({**quiet, "missing": "the nightly of 20261226 is not published"}))
 
     def test_what_a_rollback_would_lack_stops_the_update(self):
         for where, name, fake in ((shutil, "disk_usage", mock.Mock(return_value=mock.Mock(free=0))),

@@ -22,10 +22,13 @@ the canary reports `failed` with `is no release` until you install a release tha
 
 1. **Choose.** Release candidates on the days of `candidate_days` (Friday and Saturday: after the
    Thursday cut until the Saturday release): the newest open `v0.M.P-rc.N`. Every other day: the
-   newest release GitHub lists that is no candidate (the nightly of `main`). Nothing newer than the
+   newest release GitHub lists that is no candidate (the nightly of `main`). GitHub often starts
+   the nightly hours late: when tonight's is not listed and `main` has something newer than the
+   newest release, the run waits for up to `nightly_wait` seconds (3.5 hours by default), then goes on
+   with what there is, and the report says which nightly was missing. Nothing newer than the
    installed release (the identity of `~/.local/bin/paseka-install.record`), or it lacks the newest
-   commit of `main` the installed one has (GitHub's comparison): the night ends here and reports
-   nothing.
+   commit of `main` the installed one has (GitHub's comparison): the night ends here and, unless a
+   nightly was missing, reports nothing.
 2. **Snapshot.** `systemctl --user start paseka-backup.service`, then its new snapshot in
    `repository` tagged `canary` and `canary-<YYYYMMDDTHHMMSS>`, the run's own tag (restic gives a
    snapshot a new id when its tags change, so the run finds it again by that tag); `canary` must be among `keep_tags` of
@@ -52,7 +55,14 @@ the canary reports `failed` with `is no release` until you install a release tha
    `restore-failed` with the units that ran on.
 5. **Report.** The run's report goes to `~/.local/state/paseka-canary/last.json` and a line to `history.log` beside it. `paseka-canary-report.timer` at about
    08:00 publishes it once to the owner inbox as a `task_result` event, so the secretary tells
-   the owner in the morning which release runs, or what failed and what was restored.
+   the owner in the morning which release runs, or what failed and what was restored. A report that
+   has not gone out when the next run ends (a rollback that ended after 08:00, an inbox that was
+   down) waits beside it as `unsent-<started>.json` and goes out first.
+
+The unit stops a run after 12 hours, more than the limits of its steps together; a larger
+`nightly_wait` or `doctor_wait` needs a larger `TimeoutStartSec`. A run that is stopped
+(`systemctl stop`, a shutdown) saves its report first, `failed` before the update and
+`restore-failed` after its start, and asks for the units of before the update to start again.
 
 Once the state after a rollback is confirmed, the owner removes the
 `<path>.before-restore-<STAMP>` files (beside a replicated database also

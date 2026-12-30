@@ -183,7 +183,7 @@ exec "$HOME/.local/bin/paseka" doctor
 """, mode="0700")
     common = (f'[canary]\nenabled = true\nbootstrap = "root"\nbootstrap_url = "{base}/canary/bootstrap.sh"\n'
               f'bootstrap_args = ["--github", "{base}", "--github-api", "{base}"]\ngithub_api = "{base}"\n'
-              'candidate_days = []\ndoctor_wait = 120\n')
+              'candidate_days = []\ndoctor_wait = 120\nnightly_wait = 0\n')
     write_as_account(f"{home}/.config/paseka/canary.toml", common + f'doctor = ["{red_doctor}"]\n')
 
     red = night("red night")
@@ -255,9 +255,12 @@ ls "{garden}".before-restore-*
         again = up.as_account(f"{home}/.local/bin/paseka-canary", "report")
         if "reported already" not in again.stdout:
             raise Failure(f"a second report: {again.stdout} {again.stderr}")
-        return [x for x in journal.splitlines() if x.startswith("published")][-1]
+        published = [x for x in journal.splitlines() if x.startswith("published")]
+        if len(published) != 3:
+            raise Failure(f"{len(published)} of the 3 nights reported: {journal[-800:]}")
+        return published[-1]
 
-    checks.run("morning: the report published to the owner inbox once", morning)
+    checks.run("morning: the report of each night published to the owner inbox once", morning)
     up.info(f"all {time.monotonic() - started:.0f} s")
     if checks.passed:
         annotate("notice", f"canary {source} -> {target} passed", "\n".join(checks.passed))
