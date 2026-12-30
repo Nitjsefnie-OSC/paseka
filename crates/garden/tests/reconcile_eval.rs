@@ -197,7 +197,10 @@ fn hint_recall_of_the_fake_embedder_and_the_lexical_ranking_does_not_fall() {
 #[test]
 fn facts_ahead_add_hints_only_where_places_are_free() {
     let fake = HashEmbedder::new(256);
-    for (kept, end) in [1, 4, 100].into_iter().flat_map(|k| [(k, false), (k, true)]) {
+    for (kept, end) in [1, 4, 100]
+        .into_iter()
+        .flat_map(|k| [(k, false), (k, true)])
+    {
         let (mut store, cases, plans) = garden_of(kept, 5, end);
         embed(&mut store, &fake);
         let of = |id: &FactId| store.fact(id).unwrap().unwrap().entity.0;
