@@ -513,6 +513,35 @@ def test_a_disk_notice_that_fails_ends_the_run_with_1_and_is_tried_by_the_next(h
     assert len(tg_calls(tmp_path)) == 2
 
 
+@pytest.mark.parametrize('answer,sends', [
+    ('sent 1 of 2 messages, then telegram Forbidden: Forbidden: bot was blocked by the user', 3),
+    ('sent 0 of 1 messages, then telegram Timeout: timed out: global', 3),
+    ('no-receipt', 3),
+    (-9, 3),
+    ('sent 0 of 2 messages, then telegram Network: connection refused', 10),
+    ('sent 0 of 1 messages, then telegram ConnectTimeout: connect timed out', 10),
+    (3, 10)])
+def test_a_disk_notice_that_may_have_gone_out_is_repeated_twice_at_most_per_cooldown(
+        hive, disk, tmp_path, capsys, answer, sends):
+    disk['root'] = 0
+    tg_answers(tmp_path, *[answer] * 20)
+    for run in range(10):
+        hive.now[0] = START + 300 * run
+        assert cli(capsys, 'watchdog')[0] == (1 if run < sends else 0)
+    assert len(tg_calls(tmp_path)) == sends
+    hive.now[0] += 21600
+    assert cli(capsys, 'watchdog')[0] == 1
+    assert len(tg_calls(tmp_path)) == sends + 1
+
+
+def test_a_disk_notice_whose_mark_cannot_be_written_is_not_sent(hive, disk, tmp_path, capsys):
+    disk['root'] = 0
+    (tmp_path / 'run').rmdir()
+    code, _, err = cli(capsys, 'watchdog')
+    assert code == 1 and err.startswith('hive: watchdog: disk_free: ')
+    assert tg_calls(tmp_path) == []
+
+
 @pytest.mark.parametrize('table,error', [
     ({'disk_free_mb': 0}, 'config: watchdog.disk_free_mb must be a positive number, got 0$'),
     ({'stall_s': 0}, 'config: watchdog.stall_s must be a positive number, got 0$'),
