@@ -807,15 +807,20 @@ fn an_event_that_happens_again_keeps_the_day_that_was_over() {
         supersedes(&mut g, &old, &next, told);
         assert_eq!(event_days(&g), days, "judged, told at {told}");
 
-        let (mut g, _) = fair_on("2026-12-16");
-        // An equal end would make it a repetition of the first one, which writes nothing.
-        let same = c7::ProposeRequest {
-            valid_to: Some((again + 86_400) as f64),
-            ..about_fair("The winter fair is on its day.", again, told)
-        };
-        accept(&mut g, &same, told);
-        settle(&mut g.store_mut(), told);
-        assert_eq!(event_days(&g), days, "cut at intake, told at {told}");
+        for end in [Some((again + 86_400) as f64), None] {
+            let (mut g, _) = fair_on("2026-12-16");
+            let same = c7::ProposeRequest {
+                valid_to: end,
+                ..about_fair("The winter fair is on its day.", again, told)
+            };
+            accept(&mut g, &same, told);
+            settle(&mut g.store_mut(), told);
+            assert_eq!(
+                event_days(&g),
+                days,
+                "in the same words, told at {told}, {end:?}"
+            );
+        }
     }
 }
 
