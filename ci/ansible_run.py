@@ -8,8 +8,9 @@ ssh and ssh-keygen, OpenSSH 10.6 or newer as the role requires of the owner's co
 `run --image IMAGE --openssh DIR --ansible BIN --api BIN [--backport yes|no]`, in order, each a
 check:
   refused   the role stops before any change (changed=0) with its own line for a controller ssh
-            older than 10.6, a classic probe key, root as the admin account and an account
-            without sudo;
+            older than 10.6, a classic probe key, root as the admin account, an account
+            without sudo, one with sudo for one command only and one that sudo asks for a
+            password it does not have; an account with a password passes that check;
   lockout   a probe login that sshd refuses (the controller's private key does not match the
             .pub beside it) stops the run before the live sshd changes: no drop-in, no probe
             sshd left, and the classic login still works;
@@ -141,7 +142,12 @@ RUN apt-get update \\
  && apt-get clean && rm -rf /var/lib/apt/lists/*
 RUN useradd -m -s /bin/bash -G sudo admin && usermod -p '*' admin \\
  && useradd -m -s /bin/bash nosudo && usermod -p '*' nosudo \\
- && echo 'admin ALL=(ALL) NOPASSWD:ALL' > /etc/sudoers.d/admin && chmod 0440 /etc/sudoers.d/admin
+ && useradd -m -s /bin/bash onecommand && usermod -p '*' onecommand \\
+ && useradd -m -s /bin/bash -G sudo locked && usermod -p '*' locked \\
+ && useradd -m -s /bin/bash -G sudo haspassword && echo haspassword:paseka-ci | chpasswd \\
+ && echo 'admin ALL=(ALL) NOPASSWD:ALL' > /etc/sudoers.d/admin \\
+ && echo 'onecommand ALL=(ALL) NOPASSWD:/usr/bin/true' > /etc/sudoers.d/onecommand \\
+ && chmod 0440 /etc/sudoers.d/admin /etc/sudoers.d/onecommand
 STOPSIGNAL SIGRTMIN+3
 CMD ["/sbin/init"]
 """
@@ -487,6 +493,14 @@ class Suite:
                             "root will not be allowed to log in over ssh")
         self.expect_refusal("refused-no-sudo", "classic", {"paseka_hardening_admin_user": "nosudo"},
                             "nosudo may not use sudo")
+        self.expect_refusal("refused-one-command", "classic", {"paseka_hardening_admin_user": "onecommand"},
+                            "onecommand may use sudo only for some commands")
+        self.expect_refusal("refused-no-password", "classic", {"paseka_hardening_admin_user": "locked"},
+                            "locked cannot use sudo")
+        # An account with a password passes the sudo checks: the run stops at the check after them.
+        self.expect_refusal("refused-allow-users", "classic",
+                            {"paseka_hardening_admin_user": "haspassword", "paseka_hardening_ssh_allow_users": [ADMIN]},
+                            "paseka_hardening_ssh_allow_users must hold haspassword")
 
     def lockout(self) -> None:
         # The controller's private key does not match the .pub beside it (the owner copied the
