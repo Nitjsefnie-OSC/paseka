@@ -1520,11 +1520,11 @@ impl<'a> Edge<'a> {
             end => end.or(later),
         };
         let span = Span { from, to };
-        if let Some(f) = known
+        let same = known
             .iter()
             .filter(|f| !corrects(f) || f.valid_from == span.from)
-            .find(|f| same_text(f) && f.valid_from <= span.from && f.valid_to == span.to)
-        {
+            .filter(|f| same_text(f) && f.valid_from <= span.from && f.valid_to == span.to);
+        if let Some(f) = self.repeated(same, span.from, observed)? {
             let pinned = self.store.pinned_at(&f.id)?.is_some();
             if c.pin.is_none_or(|pin| pin == pinned) {
                 return Ok((Verdict::Duplicate(f.id.clone()), span));
@@ -1560,6 +1560,23 @@ impl<'a> Edge<'a> {
             Some(old) if !owner_decided => (Verdict::Conflict(old.id.clone(), restated), span),
             _ => (Verdict::Accept(restated), span),
         })
+    }
+
+    /// The first of `same` that a new fact in the same words repeats, when that one holds from `from`
+    /// and was told at `told`. An event told again for another day is no repetition: its day would
+    /// be lost.
+    fn repeated<'f>(
+        &self,
+        same: impl Iterator<Item = &'f Fact>,
+        from: UnixTime,
+        told: UnixTime,
+    ) -> Result<Option<&'f Fact>, StoreError> {
+        for f in same {
+            if !crate::judge::other_day(self.store, from, told, f)? {
+                return Ok(Some(f));
+            }
+        }
+        Ok(None)
     }
 
     /// Writes `c`, said at `said`, else at the time its row holds, for the proposal `name` and records

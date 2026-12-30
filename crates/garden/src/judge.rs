@@ -623,7 +623,12 @@ impl Applied {
         if v.relation == c7::ReconcileRelation::Duplicate
             && (statements::takes_back(edge.store(), fact)?
                 || statements::takes_back(edge.store(), &hint)?
-                || other_day(edge.store(), fact, &hint)?)
+                || other_day(
+                    edge.store(),
+                    began(edge.store(), fact)?,
+                    fact.provenance.observed_at,
+                    &hint,
+                )?)
         {
             return Ok(Did::of(c7::ReconcileApplied::NotApplied, None));
         }
@@ -723,15 +728,20 @@ fn began(store: &Store, f: &Fact) -> Result<UnixTime, StoreError> {
     Ok(line.last().map_or(f.valid_from, |first| first.valid_from))
 }
 
-/// Whether `new` names a day that was still ahead when it was told, and `old` names another one: an
-/// event that was moved or happens again. A fact without a day of its own begins when it was told,
-/// or at 00:00 UTC of that day, so `new` loses no day then; `old` names none when it begins at the
-/// moment it was told, and may name one at 00:00 UTC before it.
-fn other_day(store: &Store, new: &Fact, old: &Fact) -> Result<bool, StoreError> {
-    let (a, b) = (began(store, new)?, began(store, old)?);
-    let told = old.provenance.observed_at;
-    let named = b > told || (b < told && b % DAY == 0);
-    Ok(a > new.provenance.observed_at && named && a.div_euclid(DAY) != b.div_euclid(DAY))
+/// Whether a statement that holds from `from` names a day that was still ahead when it was `told`,
+/// and `old` names another one: an event that was moved or happens again. A fact without a day of
+/// its own begins when it was told, or at 00:00 UTC of that day, so the new one loses no day then;
+/// `old` names none when it begins at the moment it was told, and may name one at 00:00 UTC before
+/// it.
+pub(crate) fn other_day(
+    store: &Store,
+    from: UnixTime,
+    told: UnixTime,
+    old: &Fact,
+) -> Result<bool, StoreError> {
+    let (began, old_told) = (began(store, old)?, old.provenance.observed_at);
+    let named = began > old_told || (began < old_told && began % DAY == 0);
+    Ok(from > told && named && from.div_euclid(DAY) != began.div_euclid(DAY))
 }
 
 /// Whether the statement of `old` [`began`] after `new` does and was still ahead when `new` was
