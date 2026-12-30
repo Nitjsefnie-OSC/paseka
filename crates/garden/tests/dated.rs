@@ -13,7 +13,8 @@ use paseka_garden::model::{EntityId, EntityKind, Fact, FactId};
 use paseka_garden::store::MergeOrigin;
 use paseka_garden::wire::c7;
 use support::{
-    accept, attributed, done, entity, fact, hint, lexical_garden, midnight, settle, verdict,
+    accept, attributed, bulk_import, done, entity, fact, hint, lexical_garden, midnight, settle,
+    verdict,
 };
 
 /// When the facts were written: 2026-12-01, before every day the tests ask for.
@@ -821,6 +822,64 @@ fn an_event_that_happens_again_keeps_the_day_that_was_over() {
                 "in the same words, told at {told}, {end:?}"
             );
         }
+    }
+}
+
+/// ADR-0181 section 6: neither fact is retracted in favour of the other.
+#[test]
+fn a_new_day_in_the_words_of_a_fact_of_other_visibility_is_linked_and_both_days_stay() {
+    let told = recorded() + 86_400;
+    for (first, second) in [(Some(true), None), (None, Some(true))] {
+        for source in [c7::SourceKind::Raw, c7::SourceKind::Internet] {
+            let mut g = lexical_garden(&[], &[]);
+            event(&mut g, "e-fair", "Winter fair");
+            let said = |day: &str, at: i64, private: Option<bool>| c7::ProposeRequest {
+                private,
+                ..about_fair("The winter fair is on its day.", midnight(day), at)
+            };
+            let old = accept(&mut g, &said("2026-12-16", recorded(), first), recorded());
+            settle(&mut g.store_mut(), recorded());
+            let next = c7::ProposeRequest {
+                source_kind: Some(source),
+                ..said("2027-01-20", told, second)
+            };
+            let new = accept(&mut g, &next, told);
+            settle(&mut g.store_mut(), told);
+            let why = format!("private: {first:?}, then {second:?} from {source:?}");
+            assert_eq!(event_days(&g), ["2026-12-16", "2027-01-20"], "{why}");
+            let links = g.store().links(&FactId(old)).unwrap();
+            let linked: Vec<_> = links.into_iter().map(|l| l.other.0).collect();
+            assert_eq!(linked, [new], "{why}");
+        }
+    }
+}
+
+/// The part of an open-ended statement after one with an end begins on a day of its own.
+#[test]
+#[allow(clippy::cast_precision_loss)]
+fn the_day_on_which_a_kept_part_begins_is_told_again_as_a_repetition() {
+    let (mut g, _) = fair_on("2026-12-16");
+    let words = "The winter fair is on its day.";
+    let (first, second) = (midnight("2026-12-16"), midnight("2027-01-20"));
+    let at = recorded() + 86_400;
+    let until = c7::ProposeRequest {
+        valid_to: Some(second as f64),
+        ..about_fair(words, first, at)
+    };
+    accept(&mut g, &until, at);
+    settle(&mut g.store_mut(), at);
+    for (n, source) in [(2, c7::SourceKind::Raw), (3, c7::SourceKind::Internet)] {
+        let at = recorded() + n * 86_400;
+        let again = c7::ProposeRequest {
+            source_kind: Some(source),
+            ..about_fair(words, second, at)
+        };
+        let outcomes = bulk_import(&mut g, &[again], at);
+        assert_eq!(
+            outcomes[0].status,
+            c7::ProposalStatus::Duplicate,
+            "{source:?}: {outcomes:?}"
+        );
     }
 }
 
