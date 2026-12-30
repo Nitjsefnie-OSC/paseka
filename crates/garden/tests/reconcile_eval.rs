@@ -48,13 +48,15 @@ struct Case {
 
 /// The garden holding every earlier fact and every new fact of the set, and the cases.
 fn garden() -> (Store, Vec<Case>) {
-    let (store, cases, _) = garden_of(usize::MAX, usize::MAX);
+    let (store, cases, _) = garden_of(usize::MAX, usize::MAX, false);
     (store, cases)
 }
 
 /// [`garden`] with the first `kept` earlier facts of each person alone, of all of which every
-/// `ahead`-th begins a month after [`NOW`]; those too.
-fn garden_of(kept: usize, ahead: usize) -> (Store, Vec<Case>, HashSet<FactId>) {
+/// `ahead`-th begins a month after [`NOW`], or with `end` ends a day before that, when each new
+/// fact begins; those too.
+fn garden_of(kept: usize, ahead: usize, end: bool) -> (Store, Vec<Case>, HashSet<FactId>) {
+    let month = NOW + 30 * 86_400;
     let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/reconcile-eval");
     let lines = |name: &str| -> Vec<Value> {
         std::fs::read_to_string(dir.join(name))
@@ -108,7 +110,11 @@ fn garden_of(kept: usize, ahead: usize) -> (Store, Vec<Case>, HashSet<FactId>) {
         for f in e["facts"].as_array().unwrap().iter().take(kept) {
             let mut earlier = fact(f[0].as_str().unwrap(), id, f[1].as_str().unwrap());
             if (facts.len() + 1).is_multiple_of(ahead) {
-                earlier.valid_from = NOW + 30 * 86_400;
+                if end {
+                    earlier.valid_to = Some(month - 86_400);
+                } else {
+                    earlier.valid_from = month;
+                }
                 plans.insert(earlier.id.clone());
             }
             facts.push(earlier);
@@ -117,7 +123,11 @@ fn garden_of(kept: usize, ahead: usize) -> (Store, Vec<Case>, HashSet<FactId>) {
     let mut cases = Vec::new();
     for c in lines("cases.jsonl") {
         let (id, entity) = (c["id"].as_str().unwrap(), c["entity"].as_str().unwrap());
-        facts.push(fact(id, entity, c["text"].as_str().unwrap()));
+        let mut new = fact(id, entity, c["text"].as_str().unwrap());
+        if end {
+            new.valid_from = month;
+        }
+        facts.push(new);
         cases.push(Case {
             id: id.into(),
             entity: entity.into(),
@@ -181,13 +191,14 @@ fn hint_recall_of_the_fake_embedder_and_the_lexical_ranking_does_not_fall() {
     assert!(lexical >= LEXICAL_FLOOR, "lexical recall {lexical:.3}");
 }
 
-/// What the facts that begin later add to the judge's work, where every fifth earlier fact does:
-/// they take free places and push out the last hints, and the others keep their order.
+/// What the facts that begin later, or that end before the new fact begins, add to the judge's
+/// work, where every fifth earlier fact does: they take free places and push out the last hints,
+/// and the others keep their order.
 #[test]
-fn facts_that_begin_later_add_hints_only_where_places_are_free() {
+fn facts_ahead_add_hints_only_where_places_are_free() {
     let fake = HashEmbedder::new(256);
-    for kept in [1, 4, 100] {
-        let (mut store, cases, plans) = garden_of(kept, 5);
+    for (kept, end) in [1, 4, 100].into_iter().flat_map(|k| [(k, false), (k, true)]) {
+        let (mut store, cases, plans) = garden_of(kept, 5, end);
         embed(&mut store, &fake);
         let of = |id: &FactId| store.fact(id).unwrap().unwrap().entity.0;
         let plans_of = plans.iter().fold(HashMap::new(), |mut n, id| {
@@ -196,14 +207,17 @@ fn facts_that_begin_later_add_hints_only_where_places_are_free() {
         });
         let new: HashSet<&str> = cases.iter().map(|c| c.id.as_str()).collect();
         for model in [Some(fake.model_id()), None] {
-            // Without and with the facts that begin later.
+            // Without and with those facts.
             let (mut judged, mut offered, mut found) = ([0; 2], [0; 2], [0; 2]);
             for c in &cases {
                 let fact = store.fact(&FactId(c.id.clone())).unwrap().unwrap();
-                let hints = |later: bool| {
-                    let skip =
-                        |id: &FactId| new.contains(id.0.as_str()) || (!later && plans.contains(id));
-                    nearest(&store, &fact, model, HINTS, NOW, NOW, &skip)
+                let hints = |with: bool| {
+                    let skip = |id: &FactId| {
+                        new.contains(id.0.as_str()) || (!with && !end && plans.contains(id))
+                    };
+                    // Those that are over do not hold when the new fact begins.
+                    let at = if with { NOW } else { NOW.max(fact.valid_from) };
+                    nearest(&store, &fact, model, HINTS, at, NOW, &skip)
                         .unwrap()
                         .0
                 };
@@ -221,8 +235,8 @@ fn facts_that_begin_later_add_hints_only_where_places_are_free() {
                 assert!(before.starts_with(&stay));
             }
             println!(
-                "reconcile eval: up to {kept} earlier facts each, {model:?}: judged {judged:?}, \
-                 hints {offered:?}, related found {found:?}"
+                "reconcile eval: up to {kept} earlier facts each, ended {end}, {model:?}: \
+                 judged {judged:?}, hints {offered:?}, related found {found:?}"
             );
         }
     }
