@@ -135,7 +135,11 @@ and correct on their own initiative, and an agent may offer it, but no routine m
     the new fact's `source_ref` and kind of source, as for an intake duplicate. The hint's
     `statements` count the new fact with its own repetitions (ADR-0046 section 5). When either of
     the two takes something back it is `not_applied`, in the check of a card (ADR-0202) too: a
-    refutation is no proof of what it refutes.
+    refutation is no proof of what it refutes. It is `not_applied` too, there as here, when the two
+    facts name different days themselves and at least one of those days was still ahead when the new
+    fact was told: a merge would lose the day of an event that was moved or happens again, so both
+    stay current and the calendar lists both. A fact that names no day begins when it was told; that
+    is no other day, and it is merged.
   - Precedence inside one item: every contradiction is recorded; only without one are the
     supersedes applied; only without either is the first duplicate (by hint rank) applied. A
     verdict that does not apply is recorded `not_applied`, one whose hint or new fact is no

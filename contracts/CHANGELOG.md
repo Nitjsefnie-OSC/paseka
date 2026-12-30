@@ -6,6 +6,10 @@ enum value or operation; a field becoming required; a type or validation keyword
 `else`, `dependentRequired` or `dependentSchemas` added or changed) needs a major bump (minor while `0.x`), an entry
 here and an ADR with `Affects: contract:<id>`. `cargo xtask contracts --base <rev>` enforces it.
 
+## C7 0.38.4
+- Description of `ReconcileApplied`: a `duplicate` of two facts that name different days, one of them still ahead, is
+  `not_applied` (ADR-0096). Description only: no field, value or method changes.
+
 ## C7 0.38.3
 - Descriptions of the contract and of `ReconcileDoneRequest`: on a judge's `supersedes` a fact told later also replaces
   one that was still ahead when it was told (ADR-0096). Description only: no field, value or method changes.
