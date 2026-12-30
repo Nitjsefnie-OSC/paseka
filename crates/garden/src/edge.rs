@@ -1278,7 +1278,12 @@ impl<'a> Edge<'a> {
                 };
                 // The pin of a fact closed since is not the owner's word any more.
                 let both = current(self.store, rival)? && current(self.store, written)?;
-                self.retract(rival, written, true, now)?;
+                // As when the judge retracts it: nothing a plan still ahead says ever held.
+                let plan = match (self.store.fact(written)?, self.store.fact(rival)?) {
+                    (Some(new), Some(old)) => crate::judge::ahead(&new, &old),
+                    _ => false,
+                };
+                self.retract(rival, written, !plan, now)?;
                 if both && self.carry_pin(rival, written)? {
                     crate::judge::keep_pin(self.store, written)?;
                 }

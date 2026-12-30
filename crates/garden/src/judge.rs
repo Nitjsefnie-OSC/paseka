@@ -691,7 +691,7 @@ fn supersedes(new: &Fact, old: &Fact) -> bool {
 
 /// Whether `old` begins after `new` does and was still ahead when `new` was told: a plan that `new`
 /// moves to an earlier day or cancels.
-fn ahead(new: &Fact, old: &Fact) -> bool {
+pub(crate) fn ahead(new: &Fact, old: &Fact) -> bool {
     old.valid_from > new.valid_from.max(new.provenance.observed_at)
 }
 
