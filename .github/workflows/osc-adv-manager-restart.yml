@@ -6,39 +6,37 @@ permissions:
 jobs:
   probe:
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
-      - name: Restart a lingering account's manager and trace its sockets' command
+      - name: Restart a lingering account's manager in several ways
+        shell: bash
         run: |
-          set -u
+          set +e
           sudo apt-get install -y -q strace > /dev/null
-          sudo useradd --create-home --shell /bin/bash probe
-          sudo groupadd probegroup
-          uid=$(id -u probe)
-          sudo loginctl enable-linger probe
-          sleep 5
-          sudo mkdir -p /etc/systemd/user/dbus.socket.d
-          printf '%s\n' '#!/bin/sh' 'n=$(date +%s%N)' 'env > /var/tmp/env-$n' 'exec strace -f -tt -s 200 -o /var/tmp/st-$n /bin/systemctl --user set-environment "$1"' | sudo tee /usr/local/bin/traced > /dev/null
+          systemctl --version | head -1
+          drop=/etc/systemd/user/dbus.socket.d
+          sudo mkdir -p $drop
+          printf '%s\n' '#!/bin/sh' 'n=$(date +%s%N)' 'env > /var/tmp/env-$n' 'ls -laR $XDG_RUNTIME_DIR/systemd > /var/tmp/ls-$n 2>&1' 'exec strace -f -tt -s 200 -o /var/tmp/st-$n /bin/systemctl --user set-environment "$1"' | sudo tee /usr/local/bin/traced > /dev/null
           sudo chmod 0755 /usr/local/bin/traced
-          printf '[Socket]\nExecStartPost=\nExecStartPost=-/usr/local/bin/traced DBUS_SESSION_BUS_ADDRESS=unix:path=%%t/bus\n' | sudo tee /etc/systemd/user/dbus.socket.d/trace.conf
-          try() {
-            echo "=== $1"; shift
-            s=$(date +%s%N); sudo timeout 120 "$@"; r=$?
-            echo "exit $r after $(( ($(date +%s%N) - s) / 1000000 )) ms, $(systemctl show -P SubState user@$uid.service)"
-            sudo systemctl show -P NRestarts,Result user@$uid.service
+          account() {
+            u=$1; sudo useradd --create-home --shell /bin/bash $u; uid=$(id -u $u); sudo loginctl enable-linger $u
+            for _ in $(seq 50); do [ "$(systemctl show -P SubState user@$uid.service)" = running ] && break; sleep 0.2; done
           }
-          try "plain restart" systemctl restart user@$uid.service
-          sudo -u probe XDG_RUNTIME_DIR=/run/user/$uid systemctl --user show-environment
-          sudo usermod -aG probegroup probe
-          try "restart after a new group" systemctl restart user@$uid.service
-          printf '[Unit]\nDescription=s\n[Service]\nUser=probe\nExecStart=/bin/sleep inf\n' | sudo tee /etc/systemd/system/probe-sys.service > /dev/null
-          sudo sh -c "printf '[Unit]\nWants=user@$uid.service\nAfter=user@$uid.service\n' > /dev/null"
-          sudo systemctl daemon-reload; sudo systemctl start probe-sys.service
-          sudo -u probe sh -c "mkdir -p /run/user/$uid/kept"
-          try "restart with the runtime directory in use" systemctl restart user@$uid.service
-          sudo gpasswd -d probe probegroup
-          try "restart after a lost group" systemctl restart user@$uid.service
-          try "stop" systemctl stop user@$uid.service
-          try "start" systemctl start user@$uid.service
+          try() {
+            what=$1; shift
+            s=$(date +%s%N); sudo timeout 120 "$@" > /dev/null 2>&1; r=$?
+            echo "=== $uid $what: exit $r after $(( ($(date +%s%N) - s) / 1000000 )) ms, $(systemctl show -P SubState user@$uid.service)"
+          }
+          case_plain() { account pa; try "plain restart" systemctl restart user@$uid.service; try "a second restart" systemctl restart user@$uid.service; }
+          case_stop() { account pb; for i in 1 2 3; do try "stop" systemctl stop user@$uid.service; ls -la /run/user/$uid 2>&1 | head -3; try "start" systemctl start user@$uid.service; done; }
+          case_both() { account pc; try "restart with its runtime directory" systemctl restart user-runtime-dir@$uid.service user@$uid.service; }
+          case_stopdir() { account pd; try "stop both" systemctl stop user@$uid.service user-runtime-dir@$uid.service; try "start" systemctl start user@$uid.service; }
+          case_plain & case_stop & case_both & case_stopdir & wait
+          printf '[Socket]\nExecStartPost=\nExecStartPost=-/usr/local/bin/traced DBUS_SESSION_BUS_ADDRESS=unix:path=%%t/bus\n' | sudo tee $drop/trace.conf > /dev/null
+          sudo rm -f /var/tmp/env-* /var/tmp/st-* /var/tmp/ls-*
+          account pe; try "traced restart" systemctl restart user@$uid.service
           for f in $(ls /var/tmp/env-*); do echo "--- $f"; grep -a 'XDG\|DBUS\|SYSTEMCTL' $f; done
-          for f in $(ls /var/tmp/st-*); do echo "--- $f"; sudo grep -a 'connect\|execve\|exited\|poll\|getauxval\|bus' $f | tail -25; done
+          for f in $(ls /var/tmp/ls-*); do echo "--- $f"; sudo cat $f; done
+          for f in $(ls /var/tmp/st-*); do echo "--- $f"; sudo grep -a 'connect\|execve\|exited\|poll\|bus\|access\|private\|sendmsg\|recvmsg' $f | tail -40; done
+          sudo journalctl --no-pager -o short-precise _UID=$uid + _SYSTEMD_UNIT=user@$uid.service | tail -60
+          exit 0
