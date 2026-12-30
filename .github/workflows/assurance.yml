@@ -357,7 +357,8 @@ jobs:
   # One summary per part. The missed mutants of infer and garden run again with the strong tests: the
   # e5 golden int8 test and the tokenizer parity cases at opt-level 3 for paseka-infer, the whole
   # garden suite for the garden. What survives that, and what the small crates miss at once, is listed
-  # for triage (equivalent, or a test gap to close). The parts run side by side: each second pass may
+  # for triage (equivalent, or a test gap to close). Exit 124 of a second pass is its time limit, and
+  # the summary names what it did not reach; tests that fail without a mutant fail the job. The parts run side by side: each second pass may
   # take its 160 minutes, and one after the other they added up to 5 hours after the last garden shard.
   mutants-survivors:
     if: ${{ !cancelled() && (github.event_name == 'pull_request' || inputs.mutants) }}
@@ -410,28 +411,34 @@ jobs:
           PASEKA_INFER_TOKENIZER_CASES: ${{ github.workspace }}/encoder-e5/ref/parity/e5-cases.jsonl
           PASEKA_INFER_FUZZ_ROUNDS: "2000"
         run: |
+          rc=0
           mapfile -t res < summary/infer/missed.re
           if [ "${#res[@]}" -gt 0 ]; then
             args=(); for r in "${res[@]}"; do args+=(-F "$r"); done
             mkdir -p again
             timeout 160m cargo mutants -p paseka-infer --all-features "${args[@]}" --jobs 2 --timeout-multiplier 4 \
-              --minimum-test-timeout 300 --output again/infer -- -- --include-ignored --skip fuzz_long --skip every_f32 || true
+              --minimum-test-timeout 300 --output again/infer -- -- --include-ignored --skip fuzz_long --skip every_f32 || rc=$?
           fi
           python3 ci/mutants_summary.py survivors summary/infer/missed.txt again/infer summary/infer
+          echo "cargo mutants exit $rc"
+          case "$rc" in 0 | 2 | 3 | 124) ;; *) exit "$rc" ;; esac
       - name: Garden survivors with the whole suite
         if: matrix.part == 'garden'
         env:
           CARGO_PROFILE_DEV_OPT_LEVEL: "1"
         run: |
+          rc=0
           mapfile -t res < summary/garden/missed.re
           if [ "${#res[@]}" -gt 0 ]; then
             args=(); for r in "${res[@]}"; do args+=(-F "$r"); done
             mkdir -p again
             timeout 160m cargo mutants -p paseka-garden -p paseka-garden-embed --test-package paseka-garden \
               --test-package paseka-garden-embed --features native "${args[@]}" --jobs 2 --timeout-multiplier 4 \
-              --minimum-test-timeout 180 --output again/garden || true
+              --minimum-test-timeout 180 --output again/garden || rc=$?
           fi
           python3 ci/mutants_summary.py survivors summary/garden/missed.txt again/garden summary/garden
+          echo "cargo mutants exit $rc"
+          case "$rc" in 0 | 2 | 3 | 124) ;; *) exit "$rc" ;; esac
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() }}
         with:
