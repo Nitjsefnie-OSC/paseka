@@ -2336,7 +2336,7 @@ pub struct ProposeResponse {
     pub conflicts_with: Option<String>,
 }
 
-/// What `reconcile_done` did with a verdict: `merged` (the new fact retracted in favour of the hint, whose proof count rose), `superseded` (the hint retracted in favour of the new fact), `contradiction` (recorded as an open digest item), `not_applied` (another verdict of the item took precedence, the pair is kept, or it is a `duplicate` of a fact that takes one back or of two facts that name different days, one of them still ahead), `stale` (the hint or the new fact was no longer current).
+/// What `reconcile_done` did with a verdict: `merged` (the new fact retracted in favour of the hint, whose proof count rose), `superseded` (the hint retracted in favour of the new fact), `contradiction` (recorded as an open digest item), `not_applied` (another verdict of the item took precedence, the pair is kept, or it is a `duplicate` of a fact that takes one back or of a fact that names a day still ahead and one that names another), `stale` (the hint or the new fact was no longer current).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum ReconcileApplied {
     /// `merged`.

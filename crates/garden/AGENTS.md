@@ -453,7 +453,8 @@ Read the root `AGENTS.md` first. Rules specific to this crate:
   (`Edge::retract` of the hint, kept outside the new fact's interval), one the rank forbids
   becoming a contradiction; only without either is the first duplicate applied, the new fact
   retracted in favour of the hint with a `duplicate` proof row, and never when the fact or the hint
-  takes something back; a verdict on a hint or fact no
+  takes something back or the fact names a day still ahead and the hint another one
+  (`judge::other_day`); a verdict on a hint or fact no
   longer current is `stale`, others `not_applied`. Every verdict is a `reconcile_judgement` row
   (the audit: both ids, entity, relation, what was applied, note, judge, basis, embedder,
   time), the fact a `reconcile_judged` row, and it leaves the queue; a fact judged before
