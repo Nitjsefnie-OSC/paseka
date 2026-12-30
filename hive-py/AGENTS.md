@@ -359,7 +359,8 @@ store is opened, which fails on a full disk, `watchdog.disk_free` sends one `pas
 `/`, `/var`, the home and the store's directory with less than `disk_free_mb` (2048) left, each at most once per
 `cooldown_s.disk_free` (21600) by the age of its mark `disk_free.<device>` in `$RUNTIME_DIRECTORY`, else beside the store;
 a failure is a stderr line and exit 1, and one that may have reached an owner (`SendFailed.unsent` is false) is tried
-`DISK_TRIES` (3) times at most, then after the cooldown. A run then:
+`DISK_TRIES` (3) times at most, then after the cooldown. The send gets `notify_timeout_s`, and `DISK_NOTIFY_S` (120) at
+least, so that `paseka-tg notify` ends by itself when Telegram does not answer. A run then:
 
 1. sends the overdue alerts: the reminders' fallback (Reminders, above) over the open reminders the actor `watchdog`
    created, as `watchdog`, under the dispatcher's lock file tried every second for `lock_wait_s` (150) and without it

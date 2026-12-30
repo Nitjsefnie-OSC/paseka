@@ -37,6 +37,8 @@ NUMBERS = ('stall_s', 'escalation_age_s', 'bridge_window_s', 'command_timeout_s'
            'disk_free_mb')
 EXCERPT_CHARS = 300   # the failure a vendor_auth alert quotes
 DISK_TRIES = 3        # sends of a disk_free notice that may each have reached an owner, then its cooldown
+# `paseka-tg notify` gives up on a hanging connection after about 106 s; killed before, it cannot say nothing went out.
+DISK_NOTIFY_S = 120
 COMMAND_CHARS = 200   # the waiting command a wait_on_finished alert quotes
 AUTH_RUNS = heads.AUTH_RUNS
 COUNTS = ('superseded_runs', 'nudge_repeats')
@@ -110,9 +112,10 @@ def disk_free(cfg):
     with less than disk_free_mb left, unless it was told within its cooldown: the age of its mark in the unit's runtime
     directory, a tmpfs (the store's directory in a run by hand). The mark holds the number of tries and is written before
     the send, so no failure repeats a notice without a limit: one that may have gone out in part is sent DISK_TRIES times
-    at most, and one of which nothing went out does not count. Returns the errors."""
+    at most, and one of which nothing went out does not count. A damaged mark counts no try. Returns the errors."""
     section, store_dir = cfg['watchdog'], Path(cfg['db']).parent
     marks = Path(os.environ.get('RUNTIME_DIRECTORY') or store_dir)
+    notify = {**cfg['reminders'], 'notify_timeout_s': max(cfg['reminders']['notify_timeout_s'], DISK_NOTIFY_S)}
     now, low, seen, errors = time.time(), [], set(), []
     for path in ('/', '/var', Path.home(), store_dir):
         try:
@@ -128,7 +131,10 @@ def disk_free(cfg):
         seen.add(device)
         mark = marks / f'disk_free.{device}'
         fresh = mark.exists() and now - mark.stat().st_mtime < section['cooldown_s']['disk_free']
-        tries = int(mark.read_text() or DISK_TRIES) if fresh else 0
+        try:
+            tries = int(mark.read_text()) if fresh else 0
+        except (OSError, ValueError):   # a write that was cut short; nothing is sent until the mark is written again
+            tries = 0
         if tries < DISK_TRIES:
             low.append((mark, tries, f'{path} has {free} MiB free'))
     if not low:
@@ -140,7 +146,7 @@ def disk_free(cfg):
             os.utime(mark, (now, now))
     try:
         count(1)
-        reminder.notify(cfg['reminders'], f"Hive watchdog: the disk is filling up: {', '.join(t for *_, t in low)} "
+        reminder.notify(notify, f"Hive watchdog: the disk is filling up: {', '.join(t for *_, t in low)} "
                         f"({section['disk_free_mb']} at least). Make room: a full disk stops the hive, the owner inbox "
                         'and the backup.')
         count(DISK_TRIES)

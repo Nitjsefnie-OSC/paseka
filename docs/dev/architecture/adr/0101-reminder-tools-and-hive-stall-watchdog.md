@@ -193,7 +193,10 @@ The next run tries a failed notice again, without a limit only when nothing went
 notify` refused it, or its first message failed other than by a response timeout. Any other failure
 may have reached an owner (one of two owners has blocked the bot, or Telegram's answer was lost), so
 such a notice is sent 3 times at most, then again only after the cooldown. The mark counts the tries
-and is written before the send; when it cannot be written, nothing is sent.
+and is written before the send; when it cannot be written, nothing is sent, and one that is empty or
+damaged counts no try. This send gets at least 120 s, whatever `[reminders] notify_timeout_s` says:
+`paseka-tg notify` takes about 106 s to report that no connection was made, and a killed one may have
+sent something.
 
 The unit hides `/tmp` and `/var/tmp` (ADR-0042 section 8), so the check cannot see one that is a file
 system of its own.

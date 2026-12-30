@@ -534,6 +534,34 @@ def test_a_disk_notice_that_may_have_gone_out_is_repeated_twice_at_most_per_cool
     assert len(tg_calls(tmp_path)) == sends + 1
 
 
+def test_a_disk_notice_has_the_time_to_report_that_no_connection_was_made(hive, disk, monkeypatch, tmp_path, capsys):
+    real_run = subprocess.run
+
+    def hanging(argv, **kw):   # `paseka-tg notify` gives up on a connection that hangs after about 106 s
+        if argv[1] == 'notify' and kw['timeout'] < 106:
+            raise subprocess.TimeoutExpired(argv, kw['timeout'])
+        return real_run(argv, **kw)
+    monkeypatch.setattr(subprocess, 'run', hanging)
+    disk['root'] = 0
+    tg_answers(tmp_path, *['sent 0 of 1 messages, then telegram ConnectTimeout: connect timed out'] * 5)
+    for run in range(6):
+        hive.now[0] = START + 300 * run
+        assert cli(capsys, 'watchdog')[0] == (1 if run < 5 else 0)
+    assert len(tg_calls(tmp_path)) == 6
+
+
+@pytest.mark.parametrize('damaged', [b'', b'x', b'\xff'])
+def test_a_damaged_mark_of_a_disk_notice_counts_no_try(hive, disk, tmp_path, capsys, damaged):
+    disk['root'] = 0
+    assert cli(capsys, 'watchdog')[0] == 0
+    [mark] = (tmp_path / 'run').glob('disk_free.*')
+    mark.write_bytes(damaged)
+    os.utime(mark, (START, START))
+    for calls in (2, 2):
+        assert cli(capsys, 'watchdog')[0] == 0
+        assert len(tg_calls(tmp_path)) == calls
+
+
 def test_a_disk_notice_whose_mark_cannot_be_written_is_not_sent(hive, disk, tmp_path, capsys):
     disk['root'] = 0
     (tmp_path / 'run').rmdir()
