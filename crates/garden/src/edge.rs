@@ -1005,11 +1005,12 @@ impl<'a> Edge<'a> {
         if fact.superseded_at.is_some() {
             return Ok(Found::Superseded);
         }
+        // A fact about a day ahead may move an event that is over by then, so it is compared with
+        // what holds now or later.
         let at = match fact.valid_to {
             Some(end) if end <= now => end - 1,
             _ => now,
-        }
-        .max(fact.valid_from);
+        };
         let mut skipped: HashSet<String> = conn
             .prepare(
                 "SELECT q.fact FROM reconcile_queue q JOIN facts f ON f.id = q.fact

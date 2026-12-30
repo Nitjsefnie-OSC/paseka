@@ -66,8 +66,8 @@ and correct on their own initiative, and an agent may offer it, but no routine m
   the rows a store already holds, so facts queued before a daemon with this rule opened the store
   wait the same way from its first request, with no schema change and no migration.
 - A waiting fact gets its **hints** once (`Edge::hint`, `edge::HINTS` = 5, a named
-  constant): the current facts that hold at the fact's valid time, and for a fact that is not over
-  also those that begin later (amendment of 2026-12-30), of its entity and of its
+  constant): the current facts that hold now or later, or for a fact that is over those that held at
+  its end (amendment of 2026-12-30), of its entity and of its
   **siblings**, the live entities of any kind that share a normalised name or alias with it
   (`Store::find_entities` on its name and on each alias), other than the fact itself, other than
   facts of its own entity queued after it (they are weighed when they are judged themselves),
@@ -285,14 +285,16 @@ and correct on their own initiative, and an agent may offer it, but no routine m
   has one outside the history, answers for it. With the helper down it also waits up to
   `edge::HINT_WAIT` for its hints. `health.reconcile` counts the facts that wait.
 
-## Amendment of 2026-12-30: facts that begin later
+## Amendment of 2026-12-30: facts about a day ahead
 
-Issue #1524. The hints were the facts that hold at the new fact's valid time, so a fact about a day
-ahead was never compared with a new one that begins before that day: of a fair moved from the 27th to
-the 20th, or cancelled today, both facts stayed current.
+Issues #1524 and #1532. The hints were the facts that hold at the new fact's valid time, so a fact
+about a day ahead was never compared with a new one that begins before that day: of a fair moved from
+the 27th to the 20th, or cancelled today, both facts stayed current. Nor was one with an end compared
+with a new one that begins after it: of a fair from the 20th to the 21st, moved to the 27th, both
+stayed too.
 
-- **Hints (section 1).** The hints of a new fact that is not over also come from the current facts of
-  its entity and its siblings that begin later. The ranking and the limit of `edge::HINTS` are the
+- **Hints (section 1).** The hints of a new fact that is not over come from the current facts of its
+  entity and its siblings that hold now or later. The ranking and the limit of `edge::HINTS` are the
   same. A new fact that is over gets only the facts that held at its end, as before.
 - **Verdict (section 2).** The later `valid_from` wins between facts of one source rank, so a move to
   an earlier day would have been recorded as a contradiction. A new fact now also wins over a
@@ -309,11 +311,13 @@ the 20th, or cancelled today, both facts stayed current.
 - **What stays.** A plan never held, so it is retracted whole: no part of it stays believed
   outside the valid interval of the new fact, also when that one ends before the plan's day, and also
   when the owner accepts the new fact on a contradiction. The undo writes it back whole. What stays
-  of any other fact is never longer than the fact was.
+  of any other fact is never longer than the fact was: one that is over before the new fact begins
+  stays believed as it was, and of a moved event the calendar leaves that out (ADR-0190).
 
 **What it adds to the judge's work**, counted on the synthetic set of the selection eval with every
 fifth earlier fact beginning a month ahead (`crates/garden/tests/reconcile_eval.rs`, 419 new facts,
-the ranking of the fake embedder), before and with this change:
+the ranking of the fake embedder), before and with this change. The numbers are the same where every
+fifth one ends a day before the new fact begins, a month ahead:
 
 | earlier facts per person | new facts with a hint | hints |
 |---|---|---|
@@ -322,5 +326,5 @@ the ranking of the fake embedder), before and with this change:
 | all, about 30 | 419 → 419 | 2,095 → 2,095 |
 
 So a sparse entity, such as an event, sends more to the judge, and one with many facts nothing more:
-there a fact that begins later takes the place of the last hint. Of the 299 related earlier facts of
+there such a fact takes the place of the last hint. Of the 299 related earlier facts of
 the whole set the hints hold 179, as many as when all of them have begun, and 148 before.
